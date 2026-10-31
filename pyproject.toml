@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sentinel-rag"
+version = "0.1.0"
+description = "Ephemeral CI/CD & Tiered Semantic Evaluation Engine for Agentic RAG"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.110.0",
+    "uvicorn>=0.28.0",
+    "pydantic>=2.6.0",
+    "pyyaml>=6.0.1",
+    "numpy>=1.26.0",
+    "scipy>=1.12.0",
+    "psycopg2-binary>=2.9.9",
+    "pgvector>=0.2.5",
+    "langgraph>=0.0.30",
+    "langchain-core>=0.1.30",
+    "sentence-transformers>=2.5.1",
+    "pytest>=8.0.0",
+    "deepeval>=0.21.0"
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "-v --tb=short"
+
