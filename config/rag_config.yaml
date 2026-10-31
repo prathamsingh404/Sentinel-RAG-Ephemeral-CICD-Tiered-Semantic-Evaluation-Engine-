@@ -1,0 +1,28 @@
+# Sentinel-RAG Runtime Configuration
+app:
+  project_name: "sentinel-rag-engine"
+  environment: "development" # "ci" | "staging" | "production"
+  log_level: "INFO"
+
+retrieval:
+  chunk_size: 512
+  chunk_overlap: 64
+  embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
+  embedding_dim: 384
+  top_k_initial: 20
+  top_k_final: 5
+  similarity_metric: "cosine"
+  force_exact_knn_ci: true
+
+reranker:
+  enabled: true
+  model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
+  min_relevance_score: 0.15
+
+agent:
+  max_rewrite_retries: 2
+  max_generation_retries: 2
+  generator_temperature: 0.1
+  generator_max_tokens: 1024
+  grading_strictness: "high"
+
