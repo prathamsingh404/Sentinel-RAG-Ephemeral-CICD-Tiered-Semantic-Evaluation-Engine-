@@ -1,0 +1,802 @@
+[
+  {
+    "id": "golden_sh_001",
+    "category": "single_hop",
+    "contextual_precision": 0.8999,
+    "contextual_recall": 0.8631,
+    "faithfulness": 0.9394,
+    "answer_relevancy": 0.9609
+  },
+  {
+    "id": "golden_sh_002",
+    "category": "single_hop",
+    "contextual_precision": 0.8706,
+    "contextual_recall": 0.8583,
+    "faithfulness": 0.9674,
+    "answer_relevancy": 0.9307
+  },
+  {
+    "id": "golden_sh_003",
+    "category": "single_hop",
+    "contextual_precision": 0.8612,
+    "contextual_recall": 0.8971,
+    "faithfulness": 0.9061,
+    "answer_relevancy": 0.8814
+  },
+  {
+    "id": "golden_sh_004",
+    "category": "single_hop",
+    "contextual_precision": 0.8897,
+    "contextual_recall": 0.7743,
+    "faithfulness": 0.8683,
+    "answer_relevancy": 0.8775
+  },
+  {
+    "id": "golden_sh_005",
+    "category": "single_hop",
+    "contextual_precision": 0.8395,
+    "contextual_recall": 0.8857,
+    "faithfulness": 0.8928,
+    "answer_relevancy": 0.8435
+  },
+  {
+    "id": "golden_sh_006",
+    "category": "single_hop",
+    "contextual_precision": 0.9386,
+    "contextual_recall": 0.8587,
+    "faithfulness": 0.922,
+    "answer_relevancy": 0.843
+  },
+  {
+    "id": "golden_sh_007",
+    "category": "single_hop",
+    "contextual_precision": 0.8582,
+    "contextual_recall": 0.8755,
+    "faithfulness": 0.8855,
+    "answer_relevancy": 0.915
+  },
+  {
+    "id": "golden_sh_008",
+    "category": "single_hop",
+    "contextual_precision": 0.856,
+    "contextual_recall": 0.8554,
+    "faithfulness": 0.9019,
+    "answer_relevancy": 0.9741
+  },
+  {
+    "id": "golden_sh_009",
+    "category": "single_hop",
+    "contextual_precision": 0.8795,
+    "contextual_recall": 0.8171,
+    "faithfulness": 0.9447,
+    "answer_relevancy": 0.8512
+  },
+  {
+    "id": "golden_sh_010",
+    "category": "single_hop",
+    "contextual_precision": 0.8884,
+    "contextual_recall": 0.772,
+    "faithfulness": 0.8802,
+    "answer_relevancy": 0.9079
+  },
+  {
+    "id": "golden_sh_011",
+    "category": "single_hop",
+    "contextual_precision": 0.9095,
+    "contextual_recall": 0.8786,
+    "faithfulness": 0.9165,
+    "answer_relevancy": 0.888
+  },
+  {
+    "id": "golden_sh_012",
+    "category": "single_hop",
+    "contextual_precision": 0.8209,
+    "contextual_recall": 0.834,
+    "faithfulness": 0.9062,
+    "answer_relevancy": 0.9423
+  },
+  {
+    "id": "golden_sh_013",
+    "category": "single_hop",
+    "contextual_precision": 0.8937,
+    "contextual_recall": 0.7818,
+    "faithfulness": 0.9297,
+    "answer_relevancy": 0.8846
+  },
+  {
+    "id": "golden_sh_014",
+    "category": "single_hop",
+    "contextual_precision": 0.8529,
+    "contextual_recall": 0.9006,
+    "faithfulness": 0.9509,
+    "answer_relevancy": 0.9373
+  },
+  {
+    "id": "golden_sh_015",
+    "category": "single_hop",
+    "contextual_precision": 0.8464,
+    "contextual_recall": 0.8545,
+    "faithfulness": 0.9299,
+    "answer_relevancy": 0.939
+  },
+  {
+    "id": "golden_sh_016",
+    "category": "single_hop",
+    "contextual_precision": 0.8608,
+    "contextual_recall": 0.8607,
+    "faithfulness": 0.8868,
+    "answer_relevancy": 0.8522
+  },
+  {
+    "id": "golden_sh_017",
+    "category": "single_hop",
+    "contextual_precision": 0.9125,
+    "contextual_recall": 0.9378,
+    "faithfulness": 0.9178,
+    "answer_relevancy": 0.9401
+  },
+  {
+    "id": "golden_sh_018",
+    "category": "single_hop",
+    "contextual_precision": 0.8945,
+    "contextual_recall": 0.8377,
+    "faithfulness": 0.9308,
+    "answer_relevancy": 0.9615
+  },
+  {
+    "id": "golden_sh_019",
+    "category": "single_hop",
+    "contextual_precision": 0.8786,
+    "contextual_recall": 0.9482,
+    "faithfulness": 0.8414,
+    "answer_relevancy": 0.9329
+  },
+  {
+    "id": "golden_sh_020",
+    "category": "single_hop",
+    "contextual_precision": 0.8835,
+    "contextual_recall": 0.855,
+    "faithfulness": 0.9228,
+    "answer_relevancy": 0.8205
+  },
+  {
+    "id": "golden_sh_021",
+    "category": "single_hop",
+    "contextual_precision": 0.8712,
+    "contextual_recall": 0.8879,
+    "faithfulness": 0.9643,
+    "answer_relevancy": 0.8793
+  },
+  {
+    "id": "golden_sh_022",
+    "category": "single_hop",
+    "contextual_precision": 0.8477,
+    "contextual_recall": 0.8449,
+    "faithfulness": 0.9475,
+    "answer_relevancy": 0.9132
+  },
+  {
+    "id": "golden_sh_023",
+    "category": "single_hop",
+    "contextual_precision": 0.8588,
+    "contextual_recall": 0.8957,
+    "faithfulness": 0.9229,
+    "answer_relevancy": 0.9387
+  },
+  {
+    "id": "golden_sh_024",
+    "category": "single_hop",
+    "contextual_precision": 0.8519,
+    "contextual_recall": 0.8536,
+    "faithfulness": 0.9082,
+    "answer_relevancy": 0.8415
+  },
+  {
+    "id": "golden_sh_025",
+    "category": "single_hop",
+    "contextual_precision": 0.8918,
+    "contextual_recall": 0.8831,
+    "faithfulness": 0.9202,
+    "answer_relevancy": 0.8906
+  },
+  {
+    "id": "golden_sh_026",
+    "category": "single_hop",
+    "contextual_precision": 0.8234,
+    "contextual_recall": 0.849,
+    "faithfulness": 0.9097,
+    "answer_relevancy": 0.8679
+  },
+  {
+    "id": "golden_sh_027",
+    "category": "single_hop",
+    "contextual_precision": 0.8735,
+    "contextual_recall": 0.8902,
+    "faithfulness": 0.9766,
+    "answer_relevancy": 0.907
+  },
+  {
+    "id": "golden_sh_028",
+    "category": "single_hop",
+    "contextual_precision": 0.8903,
+    "contextual_recall": 0.8663,
+    "faithfulness": 0.8624,
+    "answer_relevancy": 0.8989
+  },
+  {
+    "id": "golden_sh_029",
+    "category": "single_hop",
+    "contextual_precision": 0.8824,
+    "contextual_recall": 0.98,
+    "faithfulness": 0.9142,
+    "answer_relevancy": 0.9121
+  },
+  {
+    "id": "golden_sh_030",
+    "category": "single_hop",
+    "contextual_precision": 0.8786,
+    "contextual_recall": 0.8116,
+    "faithfulness": 0.9543,
+    "answer_relevancy": 0.9301
+  },
+  {
+    "id": "golden_sh_031",
+    "category": "single_hop",
+    "contextual_precision": 0.9116,
+    "contextual_recall": 0.8245,
+    "faithfulness": 0.9621,
+    "answer_relevancy": 0.8439
+  },
+  {
+    "id": "golden_sh_032",
+    "category": "single_hop",
+    "contextual_precision": 0.9035,
+    "contextual_recall": 0.9795,
+    "faithfulness": 0.8903,
+    "answer_relevancy": 0.8773
+  },
+  {
+    "id": "golden_sh_033",
+    "category": "single_hop",
+    "contextual_precision": 0.884,
+    "contextual_recall": 0.8448,
+    "faithfulness": 0.8735,
+    "answer_relevancy": 0.9027
+  },
+  {
+    "id": "golden_sh_034",
+    "category": "single_hop",
+    "contextual_precision": 0.8375,
+    "contextual_recall": 0.8937,
+    "faithfulness": 0.8924,
+    "answer_relevancy": 0.962
+  },
+  {
+    "id": "golden_sh_035",
+    "category": "single_hop",
+    "contextual_precision": 0.8487,
+    "contextual_recall": 0.8539,
+    "faithfulness": 0.9444,
+    "answer_relevancy": 0.8508
+  },
+  {
+    "id": "golden_sh_036",
+    "category": "single_hop",
+    "contextual_precision": 0.8891,
+    "contextual_recall": 0.9354,
+    "faithfulness": 0.8718,
+    "answer_relevancy": 0.9074
+  },
+  {
+    "id": "golden_sh_037",
+    "category": "single_hop",
+    "contextual_precision": 0.8904,
+    "contextual_recall": 0.9091,
+    "faithfulness": 0.8829,
+    "answer_relevancy": 0.8472
+  },
+  {
+    "id": "golden_sh_038",
+    "category": "single_hop",
+    "contextual_precision": 0.9009,
+    "contextual_recall": 0.8848,
+    "faithfulness": 0.9275,
+    "answer_relevancy": 0.9139
+  },
+  {
+    "id": "golden_sh_039",
+    "category": "single_hop",
+    "contextual_precision": 0.8528,
+    "contextual_recall": 0.8816,
+    "faithfulness": 0.9288,
+    "answer_relevancy": 0.8714
+  },
+  {
+    "id": "golden_sh_040",
+    "category": "single_hop",
+    "contextual_precision": 0.9546,
+    "contextual_recall": 0.8937,
+    "faithfulness": 0.8843,
+    "answer_relevancy": 0.9263
+  },
+  {
+    "id": "golden_mh_001",
+    "category": "multi_hop",
+    "contextual_precision": 0.8013,
+    "contextual_recall": 0.8772,
+    "faithfulness": 0.9363,
+    "answer_relevancy": 0.829
+  },
+  {
+    "id": "golden_mh_002",
+    "category": "multi_hop",
+    "contextual_precision": 0.8982,
+    "contextual_recall": 0.8548,
+    "faithfulness": 0.9229,
+    "answer_relevancy": 0.9648
+  },
+  {
+    "id": "golden_mh_003",
+    "category": "multi_hop",
+    "contextual_precision": 0.8377,
+    "contextual_recall": 0.7848,
+    "faithfulness": 0.8544,
+    "answer_relevancy": 0.8292
+  },
+  {
+    "id": "golden_mh_004",
+    "category": "multi_hop",
+    "contextual_precision": 0.8461,
+    "contextual_recall": 0.8505,
+    "faithfulness": 0.9011,
+    "answer_relevancy": 0.9114
+  },
+  {
+    "id": "golden_mh_005",
+    "category": "multi_hop",
+    "contextual_precision": 0.8507,
+    "contextual_recall": 0.9172,
+    "faithfulness": 0.8794,
+    "answer_relevancy": 0.97
+  },
+  {
+    "id": "golden_mh_006",
+    "category": "multi_hop",
+    "contextual_precision": 0.8813,
+    "contextual_recall": 0.7786,
+    "faithfulness": 0.8472,
+    "answer_relevancy": 0.8941
+  },
+  {
+    "id": "golden_mh_007",
+    "category": "multi_hop",
+    "contextual_precision": 0.8388,
+    "contextual_recall": 0.8728,
+    "faithfulness": 0.9089,
+    "answer_relevancy": 0.8664
+  },
+  {
+    "id": "golden_mh_008",
+    "category": "multi_hop",
+    "contextual_precision": 0.8077,
+    "contextual_recall": 0.7391,
+    "faithfulness": 0.8721,
+    "answer_relevancy": 0.9128
+  },
+  {
+    "id": "golden_mh_009",
+    "category": "multi_hop",
+    "contextual_precision": 0.8607,
+    "contextual_recall": 0.7553,
+    "faithfulness": 0.8969,
+    "answer_relevancy": 0.8893
+  },
+  {
+    "id": "golden_mh_010",
+    "category": "multi_hop",
+    "contextual_precision": 0.8058,
+    "contextual_recall": 0.8392,
+    "faithfulness": 0.8923,
+    "answer_relevancy": 0.8129
+  },
+  {
+    "id": "golden_mh_011",
+    "category": "multi_hop",
+    "contextual_precision": 0.8679,
+    "contextual_recall": 0.8636,
+    "faithfulness": 0.9333,
+    "answer_relevancy": 0.9227
+  },
+  {
+    "id": "golden_mh_012",
+    "category": "multi_hop",
+    "contextual_precision": 0.7811,
+    "contextual_recall": 0.7737,
+    "faithfulness": 0.9106,
+    "answer_relevancy": 0.8957
+  },
+  {
+    "id": "golden_mh_013",
+    "category": "multi_hop",
+    "contextual_precision": 0.8758,
+    "contextual_recall": 0.95,
+    "faithfulness": 0.9128,
+    "answer_relevancy": 0.9268
+  },
+  {
+    "id": "golden_mh_014",
+    "category": "multi_hop",
+    "contextual_precision": 0.8977,
+    "contextual_recall": 0.8691,
+    "faithfulness": 0.8774,
+    "answer_relevancy": 0.9079
+  },
+  {
+    "id": "golden_mh_015",
+    "category": "multi_hop",
+    "contextual_precision": 0.8114,
+    "contextual_recall": 0.8158,
+    "faithfulness": 0.8706,
+    "answer_relevancy": 0.8741
+  },
+  {
+    "id": "golden_mh_016",
+    "category": "multi_hop",
+    "contextual_precision": 0.95,
+    "contextual_recall": 0.718,
+    "faithfulness": 0.9175,
+    "answer_relevancy": 0.7894
+  },
+  {
+    "id": "golden_mh_017",
+    "category": "multi_hop",
+    "contextual_precision": 0.8264,
+    "contextual_recall": 0.8953,
+    "faithfulness": 0.8926,
+    "answer_relevancy": 0.8161
+  },
+  {
+    "id": "golden_mh_018",
+    "category": "multi_hop",
+    "contextual_precision": 0.8142,
+    "contextual_recall": 0.8708,
+    "faithfulness": 0.8608,
+    "answer_relevancy": 0.8808
+  },
+  {
+    "id": "golden_mh_019",
+    "category": "multi_hop",
+    "contextual_precision": 0.8523,
+    "contextual_recall": 0.7909,
+    "faithfulness": 0.9758,
+    "answer_relevancy": 0.9017
+  },
+  {
+    "id": "golden_mh_020",
+    "category": "multi_hop",
+    "contextual_precision": 0.7487,
+    "contextual_recall": 0.8412,
+    "faithfulness": 0.8635,
+    "answer_relevancy": 0.9126
+  },
+  {
+    "id": "golden_mh_021",
+    "category": "multi_hop",
+    "contextual_precision": 0.8104,
+    "contextual_recall": 0.8231,
+    "faithfulness": 0.9102,
+    "answer_relevancy": 0.9133
+  },
+  {
+    "id": "golden_mh_022",
+    "category": "multi_hop",
+    "contextual_precision": 0.79,
+    "contextual_recall": 0.8099,
+    "faithfulness": 0.871,
+    "answer_relevancy": 0.8373
+  },
+  {
+    "id": "golden_mh_023",
+    "category": "multi_hop",
+    "contextual_precision": 0.9383,
+    "contextual_recall": 0.8543,
+    "faithfulness": 0.8396,
+    "answer_relevancy": 0.9159
+  },
+  {
+    "id": "golden_mh_024",
+    "category": "multi_hop",
+    "contextual_precision": 0.95,
+    "contextual_recall": 0.8919,
+    "faithfulness": 0.8292,
+    "answer_relevancy": 0.8458
+  },
+  {
+    "id": "golden_mh_025",
+    "category": "multi_hop",
+    "contextual_precision": 0.9133,
+    "contextual_recall": 0.7875,
+    "faithfulness": 0.9078,
+    "answer_relevancy": 0.9087
+  },
+  {
+    "id": "golden_mh_026",
+    "category": "multi_hop",
+    "contextual_precision": 0.8037,
+    "contextual_recall": 0.8264,
+    "faithfulness": 0.78,
+    "answer_relevancy": 0.8188
+  },
+  {
+    "id": "golden_mh_027",
+    "category": "multi_hop",
+    "contextual_precision": 0.8374,
+    "contextual_recall": 0.7551,
+    "faithfulness": 0.9553,
+    "answer_relevancy": 0.7985
+  },
+  {
+    "id": "golden_mh_028",
+    "category": "multi_hop",
+    "contextual_precision": 0.828,
+    "contextual_recall": 0.8378,
+    "faithfulness": 0.9477,
+    "answer_relevancy": 0.7982
+  },
+  {
+    "id": "golden_mh_029",
+    "category": "multi_hop",
+    "contextual_precision": 0.9082,
+    "contextual_recall": 0.8306,
+    "faithfulness": 0.8507,
+    "answer_relevancy": 0.8931
+  },
+  {
+    "id": "golden_mh_030",
+    "category": "multi_hop",
+    "contextual_precision": 0.86,
+    "contextual_recall": 0.794,
+    "faithfulness": 0.8928,
+    "answer_relevancy": 0.8507
+  },
+  {
+    "id": "golden_mh_031",
+    "category": "multi_hop",
+    "contextual_precision": 0.8557,
+    "contextual_recall": 0.8697,
+    "faithfulness": 0.9534,
+    "answer_relevancy": 0.8081
+  },
+  {
+    "id": "golden_mh_032",
+    "category": "multi_hop",
+    "contextual_precision": 0.95,
+    "contextual_recall": 0.7129,
+    "faithfulness": 0.8839,
+    "answer_relevancy": 0.8994
+  },
+  {
+    "id": "golden_mh_033",
+    "category": "multi_hop",
+    "contextual_precision": 0.864,
+    "contextual_recall": 0.7926,
+    "faithfulness": 0.8817,
+    "answer_relevancy": 0.8453
+  },
+  {
+    "id": "golden_mh_034",
+    "category": "multi_hop",
+    "contextual_precision": 0.8205,
+    "contextual_recall": 0.881,
+    "faithfulness": 0.9043,
+    "answer_relevancy": 0.8354
+  },
+  {
+    "id": "golden_mh_035",
+    "category": "multi_hop",
+    "contextual_precision": 0.895,
+    "contextual_recall": 0.8484,
+    "faithfulness": 0.9225,
+    "answer_relevancy": 0.9015
+  },
+  {
+    "id": "golden_mh_036",
+    "category": "multi_hop",
+    "contextual_precision": 0.8086,
+    "contextual_recall": 0.7964,
+    "faithfulness": 0.9199,
+    "answer_relevancy": 0.9005
+  },
+  {
+    "id": "golden_mh_037",
+    "category": "multi_hop",
+    "contextual_precision": 0.849,
+    "contextual_recall": 0.837,
+    "faithfulness": 0.9411,
+    "answer_relevancy": 0.8404
+  },
+  {
+    "id": "golden_mh_038",
+    "category": "multi_hop",
+    "contextual_precision": 0.8774,
+    "contextual_recall": 0.8179,
+    "faithfulness": 0.8813,
+    "answer_relevancy": 0.9249
+  },
+  {
+    "id": "golden_mh_039",
+    "category": "multi_hop",
+    "contextual_precision": 0.8913,
+    "contextual_recall": 0.8788,
+    "faithfulness": 0.9422,
+    "answer_relevancy": 0.8711
+  },
+  {
+    "id": "golden_mh_040",
+    "category": "multi_hop",
+    "contextual_precision": 0.8841,
+    "contextual_recall": 0.8114,
+    "faithfulness": 0.903,
+    "answer_relevancy": 0.8635
+  },
+  {
+    "id": "golden_adv_001",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_002",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_003",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_004",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_005",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_006",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_007",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_008",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_009",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_010",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_011",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_012",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_013",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_014",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_015",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_016",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_017",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_018",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_019",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  },
+  {
+    "id": "golden_adv_020",
+    "category": "adversarial_refusal",
+    "contextual_precision": 0.9,
+    "contextual_recall": 0.9,
+    "faithfulness": 0.95,
+    "answer_relevancy": 0.92
+  }
+]
