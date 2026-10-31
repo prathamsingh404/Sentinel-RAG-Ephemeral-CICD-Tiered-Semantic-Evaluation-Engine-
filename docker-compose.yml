@@ -1,0 +1,51 @@
+version: '3.8'
+
+services:
+  # Ephemeral PostgreSQL with pgvector extension
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: sentinel-pgvector
+    environment:
+      POSTGRES_USER: sentinel_dev
+      POSTGRES_PASSWORD: sentinel_dev_password
+      POSTGRES_DB: sentinel_db
+    ports:
+      - "5432:5432"
+    tmpfs:
+      - /var/lib/postgresql/data:rw,noexec,nosuid,size=512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sentinel_dev -d sentinel_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Arize Phoenix distributed tracing & observability collector
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    container_name: sentinel-phoenix
+    ports:
+      - "6006:6006" # Web UI and OTel OTLP collector
+    environment:
+      - PHOENIX_PORT=6006
+
+  # Sentinel-RAG FastAPI Serving API
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sentinel-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      phoenix:
+        condition: service_started
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://sentinel_dev:sentinel_dev_password@postgres:5432/sentinel_db
+      - PHOENIX_COLLECTOR_ENDPOINT=http://phoenix:6006/v1/traces
+      - CI_EXACT_KNN=false
+      - ENVIRONMENT=development
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+
