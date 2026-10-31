@@ -1,0 +1,29 @@
+# Sentinel-RAG Dependencies
+fastapi>=0.110.0
+uvicorn>=0.28.0
+pydantic>=2.6.0
+pyyaml>=6.0.1
+requests>=2.31.0
+numpy>=1.26.0
+scipy>=1.12.0
+
+# Database & Vector Store
+psycopg2-binary>=2.9.9
+pgvector>=0.2.5
+
+# Agentic Runtime & Reranking
+langgraph>=0.0.30
+langchain-core>=0.1.30
+langchain>=0.1.12
+sentence-transformers>=2.5.1
+
+# Observability & Distributed Tracing
+openinference-instrumentation-langchain>=0.1.14
+opentelemetry-api>=1.23.0
+opentelemetry-sdk>=1.23.0
+arize-phoenix>=3.0.0
+
+# Evaluation & Quality Gating
+pytest>=8.0.0
+deepeval>=0.21.0
+
