@@ -55,3 +55,45 @@ def stack():
             write_corpus(db, embed_corpus(order, embedder, cfg))
             dbs.append(db)
         yield dbs, embedder, reranker
+
+
+def test_exact_repeatability(stack, monkeypatch, json_metadata):
+    dbs, embedder, reranker = stack
+    monkeypatch.setenv("CI_EXACT_KNN", "true")
+    readers = [HybridPGVectorRetriever(db, embedder, reranker) for db in dbs]
+    queries = read_queries()[:20]
+    largest_error = 0
+    cases = []
+    system_ids = []
+    with snapshot(dbs[0]) as first, snapshot(dbs[1]) as second:
+        for cur in (first, second):
+            cur.execute("SELECT system_identifier FROM pg_control_system()")
+            system_ids.append(cur.fetchone()["system_identifier"])
+        for q in queries:
+            vec = vector_literal(embedder.embed_query(q))
+            a, b = [dense_search(c, vec, 20, exact=True) for c in (first, second)]
+            ids = [r["chunk_id"] for r in a]
+            assert len(set(ids)) == 20
+            assert ids == [r["chunk_id"] for r in b]
+            for left, right in zip(a, b, strict=True):
+                error = abs(left["cosine_dist"] - right["cosine_dist"])
+                assert error <= 1e-6
+                largest_error = max(largest_error, error)
+            ranked = [[r["chunk_id"] for r in reader.retrieve_and_rerank(q)] for reader in readers]
+            assert len(ranked[0]) == 5 and ranked[0] == ranked[1]
+            cases.append(dict(query=q, dense_ids=ids, final_ids=ranked[0]))
+    # A real BGE embedding shared by 21 test passages creates a tie across LIMIT 20.
+    # Use session-local tables so the audit still sees only the versioned corpus.
+    keys = sorted(hashlib.sha256(f"tie-fixture-{i}".encode()).hexdigest() for i in range(21))
+    vector = vector_literal(embedder.embed_documents(["Identical passage for a cutoff tie."])[0])
+    for db, order in zip(dbs, (keys, reversed(keys)), strict=True):
+        with closing(psycopg2.connect(db)) as conn, conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute("CREATE TEMP TABLE rag_chunks (LIKE public.rag_chunks INCLUDING DEFAULTS) ON COMMIT DROP")
+            execute_values(cur, "INSERT INTO rag_chunks (chunk_id, doc_id, content, embedding) VALUES %s",
+                           [(key, key, "Identical passage for a cutoff tie.", vector) for key in order])
+            hits = dense_search(cur, vector, 20, exact=True)
+            assert [r["chunk_id"] for r in hits] == keys[:20]
+    json_metadata.update(queries=cases, max_distance_error=largest_error, cluster_ids=system_ids,
+                         boundary_tie_candidates=len(keys),
+                         file_order=["ascending", "descending"], embedder_revision=REVISION,
+                         reranker_revision=RERANK_REVISION)
