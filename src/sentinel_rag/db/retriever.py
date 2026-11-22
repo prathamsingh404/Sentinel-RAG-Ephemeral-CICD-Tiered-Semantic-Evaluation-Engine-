@@ -80,3 +80,17 @@ def dense_search(cur, vector, k, *, exact, category=None, explain=False):
         return cur.fetchone()["QUERY PLAN"][0]["Plan"]
     cur.execute(stmt, params)
     return cur.fetchall()
+
+
+def fuse(dense, lexical, weights, limit):
+    merged = {}
+    for rows, field, weight in zip((dense, lexical), ("vec_rank", "lex_rank"), weights):
+        if weight == 0:
+            continue
+        for rank, row in enumerate(rows, 1):
+            hit = merged.setdefault(row["chunk_id"], dict(vec_rank=None, lex_rank=None,
+                                                         cosine_dist=None, rrf_score=0.0))
+            hit.update(row)
+            hit[field] = rank
+            hit["rrf_score"] += weight / (60 + rank)
+    return sorted(merged.values(), key=lambda h: (-h["rrf_score"], h["chunk_id"]))[:limit]
