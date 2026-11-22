@@ -141,3 +141,11 @@ def test_identifier_rank(stack, monkeypatch, json_metadata):
         assert hit["rrf_score"] == pytest.approx(expected)
     assert all(0 <= hit["rerank_score"] <= 1 for hit in hits)
     assert reader.candidates(q, category="absent-category") == []
+
+
+def test_index_recall(stack, json_metadata):
+    dbs, embedder, _ = stack
+    report = run_audit(dbs[0], read_queries(), embedder)
+    json_metadata.update({k: v for k, v in report.items() if k != "samples"})
+    assert report["query_count"] == 50
+    assert report["hnsw_recall_at_10"] >= 0.95
