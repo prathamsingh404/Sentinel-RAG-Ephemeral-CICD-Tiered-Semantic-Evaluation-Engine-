@@ -27,6 +27,7 @@ wheels/
 # Virtual environments
 venv/
 .venv/
+.venv-cp1/
 env/
 ENV/
 
