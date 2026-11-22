@@ -97,3 +97,19 @@ def test_exact_repeatability(stack, monkeypatch, json_metadata):
                          boundary_tie_candidates=len(keys),
                          file_order=["ascending", "descending"], embedder_revision=REVISION,
                          reranker_revision=RERANK_REVISION)
+
+
+def test_query_plans(stack, monkeypatch, json_metadata):
+    dbs, embedder, _ = stack
+    vec = vector_literal(embedder.embed_query("How are nearest neighbors ranked?"))
+    with snapshot(dbs[0]) as cur:
+        for exact in (True, False):
+            monkeypatch.setenv("CI_EXACT_KNN", str(exact).lower())
+            reader = HybridPGVectorRetriever(dbs[0], embedder)
+            plan = dense_search(cur, vec, 20, exact=reader.is_ci_deterministic, explain=True)
+            verify_plan(plan, exact)
+            json_metadata["exact" if exact else "production"] = plan
+        cur.execute("SHOW hnsw.iterative_scan")
+        assert cur.fetchone()["hnsw.iterative_scan"] == "strict_order"
+        cur.execute("SHOW hnsw.ef_search")
+        assert cur.fetchone()["hnsw.ef_search"] == "100"
