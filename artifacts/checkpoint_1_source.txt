@@ -1,0 +1,890 @@
+Sentinel-RAG | Checkpoint 1 | Complete source and verification packet
+
+Paths are relative to the existing repository. The first six entries are the requested source files. Supporting files and the verification instructions follow.
+
+========================================================================
+docker-compose.yml
+========================================================================
+services:
+  # Ephemeral PostgreSQL with pgvector extension
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: sentinel_dev
+      POSTGRES_PASSWORD: sentinel_dev_password
+      POSTGRES_DB: sentinel_db
+    ports:
+      - "127.0.0.1:${PGPORT_HOST:-5432}:5432"
+    volumes:
+      - ./src/sentinel_rag/db/schema.sql:/docker-entrypoint-initdb.d/10-sentinel.sql:ro
+    tmpfs:
+      - /var/lib/postgresql/data:rw,noexec,nosuid,size=512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U sentinel_dev -d sentinel_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Arize Phoenix distributed tracing & observability collector
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    ports:
+      - "127.0.0.1:6006:6006" # Web UI and OTel OTLP collector
+    environment:
+      - PHOENIX_PORT=6006
+
+  seed:
+    image: sentinel-rag-local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["python", "scripts/seed_ephemeral_db.py"]
+    volumes:
+      - models:/root/.cache/huggingface
+    environment:
+      DATABASE_URL: postgresql://sentinel_dev:sentinel_dev_password@postgres:5432/sentinel_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Sentinel-RAG FastAPI Serving API
+  api:
+    image: sentinel-rag-local
+    pull_policy: never
+    volumes:
+      - models:/root/.cache/huggingface
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+      phoenix:
+        condition: service_started
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://sentinel_dev:sentinel_dev_password@postgres:5432/sentinel_db
+      - PHOENIX_COLLECTOR_ENDPOINT=http://phoenix:6006/v1/traces
+      - CI_EXACT_KNN=false
+      - ENVIRONMENT=development
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+
+volumes:
+  models:
+
+
+========================================================================
+src/sentinel_rag/db/schema.sql
+========================================================================
+CREATE EXTENSION IF NOT EXISTS vector;
+
+DO $$
+DECLARE
+    version_parts int[];
+BEGIN
+    SELECT string_to_array(extversion, '.')::int[] INTO version_parts
+    FROM pg_extension WHERE extname = 'vector';
+    IF version_parts < ARRAY[0, 8, 0] THEN
+        RAISE EXCEPTION 'Checkpoint 1 requires pgvector >= 0.8.0';
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS rag_chunks (
+    chunk_id text PRIMARY KEY,
+    doc_id text NOT NULL,
+    chunk_index integer CHECK (chunk_index >= 0),
+    category text,
+    content text NOT NULL,
+    embedding vector(384) NOT NULL,
+    content_tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', content)) STORED,
+    metadata jsonb DEFAULT '{}'::jsonb,
+    created_at timestamptz DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Upgrade the original development schema when the ephemeral seeder is reused.
+ALTER TABLE rag_chunks ADD COLUMN IF NOT EXISTS chunk_index integer,
+                       ADD COLUMN IF NOT EXISTS category text,
+                       ADD COLUMN IF NOT EXISTS content_tsv tsvector
+                           GENERATED ALWAYS AS (to_tsvector('english', content)) STORED;
+
+CREATE INDEX IF NOT EXISTS idx_chunks_tsv ON rag_chunks USING gin (content_tsv);
+CREATE INDEX IF NOT EXISTS idx_chunks_hnsw ON rag_chunks USING hnsw (embedding vector_cosine_ops)
+    WITH (m = 16, ef_construction = 200);
+DROP INDEX IF EXISTS idx_rag_chunks_embedding_hnsw;
+CREATE INDEX IF NOT EXISTS idx_rag_chunks_doc_id ON rag_chunks (doc_id);
+
+========================================================================
+src/sentinel_rag/db/retriever.py
+========================================================================
+"""Dense cosine search, English cover-density search and weighted rank fusion."""
+
+import math
+import os
+from contextlib import closing, contextmanager
+from functools import cached_property
+
+import psycopg2
+from psycopg2.extras import RealDictCursor
+
+from ..reranker.cross_encoder import CrossEncoderReranker
+
+MODEL = "BAAI/bge-small-en-v1.5"
+REVISION = "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"
+
+
+class SentenceTransformerEmbedder:
+    def __init__(self, model_name=MODEL):
+        self.model_name = model_name
+
+    @cached_property
+    def model(self):
+        from sentence_transformers import SentenceTransformer
+
+        return SentenceTransformer(self.model_name, device="cpu",
+                                   revision=REVISION if self.model_name == MODEL else None)
+
+    def embed_documents(self, texts):
+        return self.model.encode(texts, normalize_embeddings=True, show_progress_bar=False).tolist()
+
+    def embed_query(self, text):
+        if not text.strip():
+            raise ValueError("Expected a nonempty query")
+        if self.model_name == MODEL:
+            text = "Represent this sentence for searching relevant passages: " + text
+        return self.embed_documents([text])[0]
+
+
+@contextmanager
+def snapshot(db_url):
+    with closing(psycopg2.connect(db_url, connect_timeout=10)) as conn:
+        conn.set_session(isolation_level="REPEATABLE READ", readonly=True)
+        with conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+            yield cur
+
+
+def vector_literal(vector):
+    if len(vector) != 384 or not all(map(math.isfinite, vector)) or not any(vector):
+        raise ValueError("Cosine search requires a finite, nonzero 384-dimensional embedding")
+    return "[" + ",".join(map(str, vector)) + "]"
+
+
+def dense_search(cur, vector, k, *, exact, category=None, explain=False):
+    if k < 1:
+        raise ValueError("k must be positive")
+    if exact:
+        cur.execute("SET LOCAL enable_indexscan = off")
+        cur.execute("SET LOCAL enable_bitmapscan = off")
+        cur.execute("SET LOCAL enable_seqscan = on")
+    else:
+        cur.execute("SET LOCAL enable_indexscan = on")
+        cur.execute("SET LOCAL hnsw.ef_search = 100")
+        cur.execute("SET LOCAL hnsw.iterative_scan = strict_order")
+        # Explicit ANN mode, even when a small table is cheaper to scan.
+        cur.execute("SET LOCAL enable_seqscan = off")
+
+    stmt = """SELECT chunk_id, doc_id, chunk_index, category, content,
+                     embedding <=> %s::vector AS cosine_dist FROM rag_chunks"""
+    params = [vector]
+    if category is not None:
+        stmt += " WHERE category = %s"
+        params.append(category)
+    stmt += " ORDER BY cosine_dist"
+    if exact:
+        stmt += ', chunk_id COLLATE "C"'
+    stmt += " LIMIT %s"
+    params.append(k)
+    if explain:
+        cur.execute("EXPLAIN (FORMAT JSON) " + stmt, params)
+        return cur.fetchone()["QUERY PLAN"][0]["Plan"]
+    cur.execute(stmt, params)
+    return cur.fetchall()
+
+
+def fuse(dense, lexical, weights, limit):
+    merged = {}
+    for rows, field, weight in zip((dense, lexical), ("vec_rank", "lex_rank"), weights):
+        if weight == 0:
+            continue
+        for rank, row in enumerate(rows, 1):
+            hit = merged.setdefault(row["chunk_id"], dict(vec_rank=None, lex_rank=None,
+                                                         cosine_dist=None, rrf_score=0.0))
+            hit.update(row)
+            hit[field] = rank
+            hit["rrf_score"] += weight / (60 + rank)
+    return sorted(merged.values(), key=lambda h: (-h["rrf_score"], h["chunk_id"]))[:limit]
+
+
+class HybridPGVectorRetriever:
+    def __init__(self, db_url, embedding_client=None, reranker=None, *, vec_weight=1.0, lex_weight=1.0):
+        self.db_url = db_url
+        self.embedder = embedding_client or SentenceTransformerEmbedder()
+        self.reranker = reranker or CrossEncoderReranker()
+        self.weights = (vec_weight, lex_weight)
+        if not all(math.isfinite(w) and w >= 0 for w in self.weights) or not any(self.weights):
+            raise ValueError("At least one retrieval weight must be positive and both finite/nonnegative")
+        mode = os.getenv("CI_EXACT_KNN", "false").strip().lower()
+        if mode not in {"true", "1", "yes", "false", "0", "no"}:
+            raise ValueError("Invalid CI_EXACT_KNN setting")
+        self.is_ci_deterministic = mode in {"true", "1", "yes"}
+
+    def candidates(self, query, limit=20, *, category=None):
+        if limit < 1:
+            raise ValueError("Candidate limit must be positive")
+        vector = vector_literal(self.embedder.embed_query(query))
+        stmt = """SELECT chunk_id, doc_id, chunk_index, category, content
+                  FROM rag_chunks, websearch_to_tsquery('english', %s) AS q
+                  WHERE content_tsv @@ q"""
+        params = [query]
+        if category is not None:
+            stmt += " AND category = %s"
+            params.append(category)
+        stmt += ' ORDER BY ts_rank_cd(content_tsv, q) DESC, chunk_id COLLATE "C" LIMIT %s'
+        with snapshot(self.db_url) as cur:
+            cur.execute(stmt, [*params, limit])
+            lexical = cur.fetchall()
+            dense = dense_search(cur, vector, limit, exact=self.is_ci_deterministic, category=category)
+        return fuse(dense, lexical, self.weights, limit)
+
+    def retrieve_and_rerank(self, query, top_k_initial=20, top_k_final=5, *, category=None):
+        if not 1 <= top_k_final <= top_k_initial:
+            raise ValueError("Expected 1 <= top_k_final <= top_k_initial")
+        hits = self.candidates(query, top_k_initial, category=category)
+        scores = self.reranker.predict([(query, hit["content"]) for hit in hits])
+        for hit, score in zip(hits, scores, strict=True):
+            hit["rerank_score"] = score
+        return sorted(hits, key=lambda h: (-h["rerank_score"], -h["rrf_score"], h["chunk_id"]))[:top_k_final]
+
+========================================================================
+src/sentinel_rag/reranker/cross_encoder.py
+========================================================================
+"""Batch CPU inference using the published MS MARCO checkpoint."""
+
+from functools import cached_property
+from math import isfinite
+
+MODEL = "cross-encoder/ms-marco-MiniLM-L6-v2"
+REVISION = "233902d25c440f23af6f7d6e94d2946bac0bee0a"
+
+
+class CrossEncoderReranker:
+    def __init__(self, model_name=MODEL, batch_size=16):
+        self.model_name = MODEL if model_name == "cross-encoder/ms-marco-MiniLM-L-6-v2" else model_name
+        self.batch_size = batch_size
+
+    @cached_property
+    def model(self):
+        from sentence_transformers import CrossEncoder
+        from torch import nn
+
+        return CrossEncoder(self.model_name, device="cpu", activation_fn=nn.Sigmoid(),
+                            revision=REVISION if self.model_name == MODEL else None)
+
+    def predict(self, pairs):
+        if not pairs:
+            return []
+        scores = self.model.predict(pairs, batch_size=self.batch_size, show_progress_bar=False)
+        result = [float(score) for score in scores]
+        if len(result) != len(pairs) or not all(map(isfinite, result)):
+            raise ValueError("Cross-encoder returned an invalid score batch")
+        return result
+
+========================================================================
+src/sentinel_rag/db/index_audit.py
+========================================================================
+"""Measure HNSW neighbor overlap and warm-session SQL latency on a single snapshot."""
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import platform
+from importlib.metadata import version
+from pathlib import Path
+from statistics import mean
+from time import perf_counter
+
+from .retriever import MODEL, REVISION, SentenceTransformerEmbedder, dense_search, snapshot, vector_literal
+
+ROOT = Path(__file__).resolve().parents[3]
+PROBES = ROOT / "tests/fixtures/cp1_index_queries.txt"
+OUTPUT = ROOT / "artifacts/checkpoint_1_index_audit.json"
+
+
+def read_queries(path=PROBES):
+    queries = [q.strip() for q in path.read_text(encoding="utf-8").splitlines() if q.strip()]
+    if len(queries) != 50 or len(set(queries)) != 50:
+        raise ValueError("The Checkpoint 1 audit requires exactly 50 distinct queries")
+    return queries
+
+
+def verify_plan(plan, exact):
+    nodes = [plan]
+    scans = []
+    while nodes:
+        node = nodes.pop()
+        if node.get("Relation Name") == "rag_chunks":
+            scans.append((node["Node Type"], node.get("Index Name")))
+        nodes.extend(node.get("Plans", []))
+    required = ("Seq Scan", None) if exact else ("Index Scan", "idx_chunks_hnsw")
+    if scans != [required]:
+        raise RuntimeError(f"Expected {required}, observed {scans}")
+
+
+def run_audit(db_url, queries, embedder, output=OUTPUT):
+    if len(queries) != 50 or len(set(queries)) != 50:
+        raise ValueError("Expected 50 distinct queries")
+    vectors = [vector_literal(embedder.embed_query(q)) for q in queries]
+    k = 10
+    measurements = []
+    with snapshot(db_url) as cur:
+        cur.execute("SELECT version() AS server, extversion FROM pg_extension WHERE extname='vector'")
+        server = dict(cur.fetchone())
+        cur.execute("SELECT chunk_id, md5(embedding::text) AS vector_hash FROM rag_chunks ORDER BY chunk_id")
+        corpus = cur.fetchall()
+        if len(corpus) <= k:
+            raise ValueError("Audit needs more than k chunks for a nontrivial neighbor comparison")
+        for i, (query, vector) in enumerate(zip(queries, vectors, strict=True)):
+            sample = {"query": query}
+            for exact in ((True, False) if i % 2 == 0 else (False, True)):
+                label = "exact" if exact else "hnsw"
+                verify_plan(dense_search(cur, vector, k, exact=exact, explain=True), exact)
+                start = perf_counter()
+                hits = dense_search(cur, vector, k, exact=exact)
+                sample[label + "_ms"] = (perf_counter() - start) * 1000
+                sample[label + "_ids"] = [hit["chunk_id"] for hit in hits]
+            if len(set(sample["exact_ids"])) != k:
+                raise ValueError("Exact reference has fewer than ten distinct neighbors")
+            sample["recall_at_10"] = len(set(sample["exact_ids"]) & set(sample["hnsw_ids"])) / k
+            measurements.append(sample)
+    report = dict(server=server, model=MODEL, revision=REVISION, python=platform.python_version(),
+                  dependencies={p: version(p) for p in ("torch", "sentence-transformers", "transformers",
+                                                         "psycopg2-binary", "numpy")},
+                  corpus_chunks=len(corpus), corpus_digest=hashlib.sha256(json.dumps(corpus).encode()).hexdigest(),
+                  query_count=len(queries), k=k, hnsw_recall_at_10=mean(r["recall_at_10"] for r in measurements),
+                  latency_scope="Client SET LOCAL, dense SELECT and fetch on an open connection, excluding EXPLAIN and encoding",
+                  samples=measurements)
+    for label in ("exact", "hnsw"):
+        times = sorted(s[label + "_ms"] for s in measurements)
+        report[label + "_p95_ms"] = times[math.ceil(0.95 * len(times)) - 1]
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--queries", type=Path, default=PROBES)
+    parser.add_argument("--output", type=Path, default=OUTPUT)
+    args = parser.parse_args()
+    report = run_audit(os.environ["DATABASE_URL"], read_queries(args.queries), SentenceTransformerEmbedder(), args.output)
+    print(json.dumps({k: report[k] for k in ("query_count", "hnsw_recall_at_10", "exact_p95_ms", "hnsw_p95_ms")}))
+    return int(report["hnsw_recall_at_10"] < 0.95)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+========================================================================
+tests/test_cp1_db_determinism.py
+========================================================================
+"""Checkpoint 1 acceptance on two newly created databases. Requires CREATEDB."""
+
+import hashlib
+import os
+import uuid
+from contextlib import ExitStack, closing, contextmanager
+
+import psycopg2
+import pytest
+import yaml
+from psycopg2 import sql
+from psycopg2.extensions import make_dsn
+from psycopg2.extras import RealDictCursor, execute_values
+
+from scripts.seed_ephemeral_db import ROOT, embed_corpus, write_corpus
+from src.sentinel_rag.db.index_audit import read_queries, run_audit, verify_plan
+from src.sentinel_rag.db.retriever import (
+    HybridPGVectorRetriever, MODEL, REVISION, SentenceTransformerEmbedder,
+    dense_search, snapshot, vector_literal,
+)
+from src.sentinel_rag.reranker.cross_encoder import CrossEncoderReranker, REVISION as RERANK_REVISION
+
+
+@contextmanager
+def fresh_database(dsn):
+    name = "cp1_" + uuid.uuid4().hex
+    with closing(psycopg2.connect(dsn, connect_timeout=10)) as admin:
+        admin.autocommit = True
+        with admin.cursor() as cur:
+            cur.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(sql.Identifier(name)))
+            try:
+                yield make_dsn(dsn, dbname=name)
+            finally:
+                cur.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))
+
+
+@pytest.fixture(scope="module")
+def stack():
+    dsns = [os.environ["DATABASE_URL"], os.environ["CP1_SECOND_DATABASE_URL"]]
+    systems = []
+    for dsn in dsns:
+        with snapshot(dsn) as cur:
+            cur.execute("SELECT system_identifier FROM pg_control_system()")
+            systems.append(cur.fetchone()["system_identifier"])
+    assert len(set(systems)) == 2, "Use two independently initialized PostgreSQL clusters"
+    paths = sorted((ROOT / "data/corpus").glob("*.md"))
+    cfg = yaml.safe_load((ROOT / "config/rag_config.yaml").read_text())["retrieval"]
+    assert cfg["embedding_model"] == MODEL
+    embedder = SentenceTransformerEmbedder(cfg["embedding_model"])
+    reranker = CrossEncoderReranker()
+    with ExitStack() as cleanup:
+        dbs = []
+        for dsn, order in zip(dsns, (paths, paths[::-1]), strict=True):
+            db = cleanup.enter_context(fresh_database(dsn))
+            write_corpus(db, embed_corpus(order, embedder, cfg))
+            dbs.append(db)
+        yield dbs, embedder, reranker
+
+
+def test_exact_repeatability(stack, monkeypatch, json_metadata):
+    dbs, embedder, reranker = stack
+    monkeypatch.setenv("CI_EXACT_KNN", "true")
+    readers = [HybridPGVectorRetriever(db, embedder, reranker) for db in dbs]
+    queries = read_queries()[:20]
+    largest_error = 0
+    cases = []
+    system_ids = []
+    with snapshot(dbs[0]) as first, snapshot(dbs[1]) as second:
+        for cur in (first, second):
+            cur.execute("SELECT system_identifier FROM pg_control_system()")
+            system_ids.append(cur.fetchone()["system_identifier"])
+        for q in queries:
+            vec = vector_literal(embedder.embed_query(q))
+            a, b = [dense_search(c, vec, 20, exact=True) for c in (first, second)]
+            ids = [r["chunk_id"] for r in a]
+            assert len(set(ids)) == 20
+            assert ids == [r["chunk_id"] for r in b]
+            for left, right in zip(a, b, strict=True):
+                error = abs(left["cosine_dist"] - right["cosine_dist"])
+                assert error <= 1e-6
+                largest_error = max(largest_error, error)
+            ranked = [[r["chunk_id"] for r in reader.retrieve_and_rerank(q)] for reader in readers]
+            assert len(ranked[0]) == 5 and ranked[0] == ranked[1]
+            cases.append(dict(query=q, dense_ids=ids, final_ids=ranked[0]))
+    # A real BGE embedding shared by 21 test passages creates a tie across LIMIT 20.
+    # Use session-local tables so the audit still sees only the versioned corpus.
+    keys = sorted(hashlib.sha256(f"tie-fixture-{i}".encode()).hexdigest() for i in range(21))
+    vector = vector_literal(embedder.embed_documents(["Identical passage for a cutoff tie."])[0])
+    for db, order in zip(dbs, (keys, reversed(keys)), strict=True):
+        with closing(psycopg2.connect(db)) as conn, conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute("CREATE TEMP TABLE rag_chunks (LIKE public.rag_chunks INCLUDING DEFAULTS) ON COMMIT DROP")
+            execute_values(cur, "INSERT INTO rag_chunks (chunk_id, doc_id, content, embedding) VALUES %s",
+                           [(key, key, "Identical passage for a cutoff tie.", vector) for key in order])
+            hits = dense_search(cur, vector, 20, exact=True)
+            assert [r["chunk_id"] for r in hits] == keys[:20]
+    json_metadata.update(queries=cases, max_distance_error=largest_error, cluster_ids=system_ids,
+                         boundary_tie_candidates=len(keys),
+                         file_order=["ascending", "descending"], embedder_revision=REVISION,
+                         reranker_revision=RERANK_REVISION)
+
+
+def test_query_plans(stack, monkeypatch, json_metadata):
+    dbs, embedder, _ = stack
+    vec = vector_literal(embedder.embed_query("How are nearest neighbors ranked?"))
+    with snapshot(dbs[0]) as cur:
+        for exact in (True, False):
+            monkeypatch.setenv("CI_EXACT_KNN", str(exact).lower())
+            reader = HybridPGVectorRetriever(dbs[0], embedder)
+            plan = dense_search(cur, vec, 20, exact=reader.is_ci_deterministic, explain=True)
+            verify_plan(plan, exact)
+            json_metadata["exact" if exact else "production"] = plan
+        cur.execute("SHOW hnsw.iterative_scan")
+        assert cur.fetchone()["hnsw.iterative_scan"] == "strict_order"
+        cur.execute("SHOW hnsw.ef_search")
+        assert cur.fetchone()["hnsw.ef_search"] == "100"
+
+
+def test_identifier_rank(stack, monkeypatch, json_metadata):
+    dbs, embedder, reranker = stack
+    monkeypatch.setenv("CI_EXACT_KNN", "true")
+    reader = HybridPGVectorRetriever(dbs[0], embedder, reranker)
+    identifier = "enable_bitmapscan"
+    q = identifier
+    with snapshot(dbs[0]) as cur:
+        cur.execute("SELECT chunk_id FROM rag_chunks WHERE strpos(content,%s)>0", (identifier,))
+        targets = cur.fetchall()
+        assert len(targets) == 1
+        target = targets[0]["chunk_id"]
+        dense = dense_search(cur, vector_literal(embedder.embed_query(q)), 20, exact=True)
+    dense_rank = next((i for i, r in enumerate(dense, 1) if r["chunk_id"] == target), None)
+    fused = reader.candidates(q)
+    hits = reader.retrieve_and_rerank(q)
+    json_metadata.update(query=q, target=target, dense_rank=dense_rank,
+                         fused_ids=[h["chunk_id"] for h in fused], reranked=hits)
+    assert fused[0]["chunk_id"] == target
+    assert fused[0]["lex_rank"] == 1
+    assert hits[0]["chunk_id"] == target
+    assert len(hits) == 5
+    for hit in fused:
+        expected = sum(1 / (60 + r) for r in (hit["vec_rank"], hit["lex_rank"]) if r is not None)
+        assert hit["rrf_score"] == pytest.approx(expected)
+    assert all(0 <= hit["rerank_score"] <= 1 for hit in hits)
+    assert reader.candidates(q, category="absent-category") == []
+
+
+def test_index_recall(stack, json_metadata):
+    dbs, embedder, _ = stack
+    report = run_audit(dbs[0], read_queries(), embedder)
+    json_metadata.update({k: v for k, v in report.items() if k != "samples"})
+    assert report["query_count"] == 50
+    assert report["hnsw_recall_at_10"] >= 0.95
+
+========================================================================
+scripts/seed_ephemeral_db.py
+========================================================================
+"""Embed the versioned Markdown corpus and replace the ephemeral corpus atomically."""
+
+import hashlib
+import json
+import os
+import sys
+from contextlib import closing
+from pathlib import Path
+
+import psycopg2
+import yaml
+from psycopg2.extras import execute_values
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from src.sentinel_rag.db.retriever import SentenceTransformerEmbedder, vector_literal
+
+SCHEMA = ROOT / "src/sentinel_rag/db/schema.sql"
+
+
+def read_chunks(paths, size, overlap):
+    """Character offsets count Unicode code points in LF-normalized Markdown."""
+    if not 0 <= overlap < size:
+        raise ValueError("Expected 0 <= overlap < size")
+    chunks = []
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        for index, start in enumerate(range(0, len(text), size - overlap)):
+            content = text[start:start + size].strip()
+            if content:
+                identity = json.dumps([path.stem, index, content], ensure_ascii=False, separators=(",", ":"))
+                chunks.append(dict(chunk_id=hashlib.sha256(identity.encode()).hexdigest(),
+                                   doc_id=path.stem, chunk_index=index, category="technical", content=content))
+            if start + size >= len(text):
+                break
+    if not chunks:
+        raise ValueError("Corpus contains no nonempty chunks")
+    return chunks
+
+
+def embed_corpus(paths, embedder, config):
+    chunks = read_chunks(paths, config["chunk_size"], config["chunk_overlap"])
+    vectors = embedder.embed_documents([row["content"] for row in chunks])
+    for row, vector in zip(chunks, vectors, strict=True):
+        vector_literal(vector)
+        row["embedding"] = vector
+    return chunks
+
+
+def write_corpus(db_url, chunks):
+    with closing(psycopg2.connect(db_url, connect_timeout=10)) as conn, conn, conn.cursor() as cur:
+        cur.execute(SCHEMA.read_text(encoding="utf-8"))
+        cur.execute("TRUNCATE rag_chunks")
+        execute_values(cur, """INSERT INTO rag_chunks
+            (chunk_id, doc_id, chunk_index, category, content, embedding) VALUES %s""",
+            [(r["chunk_id"], r["doc_id"], r["chunk_index"], r["category"], r["content"],
+              vector_literal(r["embedding"])) for r in chunks], template="(%s,%s,%s,%s,%s,%s::vector)")
+        cur.execute("ANALYZE rag_chunks")
+
+
+def seed_database():
+    config = yaml.safe_load((ROOT / "config/rag_config.yaml").read_text())["retrieval"]
+    paths = sorted((ROOT / "data/corpus").glob("*.md"))
+    chunks = embed_corpus(paths, SentenceTransformerEmbedder(config["embedding_model"]), config)
+    db_url = os.getenv("DATABASE_URL")
+    if db_url:
+        write_corpus(db_url, chunks)
+    else:
+        (ROOT / "data/seeded_chunks.json").write_text(json.dumps(chunks, indent=2), encoding="utf-8")
+    print(f"Seeded {len(chunks)} chunks from {len(paths)} Markdown files into "
+          f"{'PostgreSQL' if db_url else 'the offline JSON snapshot'}")
+
+
+if __name__ == "__main__":
+    seed_database()
+
+========================================================================
+tests/fixtures/cp1_index_queries.txt
+========================================================================
+What does HNSW store in the upper layers?
+How does IVFFlat partition a collection?
+Which PostgreSQL setting disables an index scan?
+How does increasing the number of probes affect vector retrieval?
+Which operator orders chunks by cosine distance?
+What breaks ties between chunks with equal distances?
+Why would an evaluation compare ANN results against a sequential scan?
+What changes when vectors are inserted in a different order?
+What does ef_construction control?
+How are graph neighbors limited at build time?
+When does quantizing a query vector change its neighbors?
+Which access paths can PostgreSQL use for exact search?
+How can a technical acronym help locate the right passage?
+What is the role of the draft model in speculative decoding?
+How does the target model verify candidate tokens in parallel?
+Which probability ratio governs speculative acceptance?
+How is the residual distribution used after a rejection?
+When is a proposed token accepted unconditionally?
+How does the causal attention mask affect verification?
+Which decoding operation is constrained by memory bandwidth?
+What happens to the remaining draft sequence after rejection?
+What makes batched verification different from single-token decoding?
+How many draft tokens can be proposed before verification?
+Which model determines the final distribution of emitted tokens?
+How does a low draft acceptance rate affect speed?
+How does MLA compress the key-value cache?
+What is the role of the shared latent vector?
+Where does the down-projection matrix appear in inference?
+How is position-dependent information represented in MLA?
+Which cache component is retained for each token?
+Why use a decoupled rotary position embedding?
+How does multi-head attention memory scale with sequence length?
+Which projections can be absorbed into attention weights?
+How does latent dimension affect memory requirements?
+What happens to cached keys after inserting a prefix?
+Which part of an MLA cache requires a positional rotation?
+What is the composition rule for two rotary transformations?
+Why can a position-free vector survive a token shift?
+What is the purpose of virtual pages in a KV cache?
+How are new tokens assigned to memory blocks?
+What data movement can delta rotation avoid?
+How does block allocation interact with fragmentation?
+What changes in the cache when a conversation is edited?
+Which structure maps logical blocks to physical GPU memory?
+What does the Irminsul kernel update?
+How are sequence positions treated after a tool inserts tokens?
+Compare draft verification with cache reuse.
+How do query routing and graph insertion order affect nearest neighbors?
+What is the difference between an embedding distance and a ranking position?
+Which methods reduce repeated computation during inference?
+
+========================================================================
+requirements-cp1.txt
+========================================================================
+# Python 3.11, CPU. Model revisions live beside their loaders.
+numpy==2.2.6
+psycopg2-binary==2.9.10
+PyYAML==6.0.3
+pytest==8.4.2
+sentence-transformers==5.1.2
+transformers==4.57.1
+torch==2.8.0
+pytest-json-report==1.5.0
+
+========================================================================
+config/rag_config.yaml
+========================================================================
+# Sentinel-RAG Runtime Configuration
+app:
+  project_name: "sentinel-rag-engine"
+  environment: "development" # "ci" | "staging" | "production"
+  log_level: "INFO"
+
+retrieval:
+  chunk_size: 512
+  chunk_overlap: 64
+  embedding_model: "BAAI/bge-small-en-v1.5"
+  embedding_dim: 384
+  top_k_initial: 20
+  top_k_final: 5
+  similarity_metric: "cosine"
+  vec_weight: 1.0
+  lex_weight: 1.0
+  force_exact_knn_ci: true
+
+reranker:
+  enabled: true
+  model: "cross-encoder/ms-marco-MiniLM-L6-v2"
+  min_relevance_score: 0.15
+
+agent:
+  max_rewrite_retries: 2
+  max_generation_retries: 2
+  generator_temperature: 0.1
+  generator_max_tokens: 1024
+  grading_strictness: "high"
+
+
+========================================================================
+tests/conftest.py
+========================================================================
+"""Pytest configuration and fixtures for Sentinel-RAG evaluation gates."""
+
+import json
+import logging
+import os
+import pytest
+from typing import List, Dict, Any
+
+logger = logging.getLogger(__name__)
+
+GOLDEN_PR_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "golden_dataset_pr.json")
+SEEDED_CHUNKS_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "seeded_chunks.json")
+RESULTS_OUTPUT_PATH = os.path.join(os.path.dirname(__file__), "..", "eval_results_pr.json")
+
+# Global log to capture results from all test cases
+EVAL_RESULTS_LOG: List[Dict[str, Any]] = []
+
+
+@pytest.fixture(scope="session")
+def golden_cases() -> List[Dict[str, Any]]:
+    """Loads curated 100 PR golden cases."""
+    with open(GOLDEN_PR_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+@pytest.fixture(scope="session")
+def rag_application():
+    """Initializes and yields the compiled Sentinel-RAG application."""
+    from src.agent.graph import build_sentinel_rag_graph
+    from src.agent.nodes import get_llm_client
+    from src.db.vector_store import InMemoryVectorRetriever, get_embedder, get_retriever
+    from src.reranker.cross_encoder import get_reranker
+
+    embedder = get_embedder()
+    reranker = get_reranker()
+    db_url = os.getenv("DATABASE_URL")
+
+    if db_url and db_url.startswith("postgres"):
+        logger.info("Using the configured PostgreSQL database")
+        retriever = get_retriever(db_url=db_url)
+    else:
+        logger.info("Conftest: initializing InMemoryVectorRetriever with seeded corpus.")
+        retriever = InMemoryVectorRetriever(
+            embedding_client=embedder,
+            reranker=reranker,
+        )
+        if os.path.exists(SEEDED_CHUNKS_PATH):
+            with open(SEEDED_CHUNKS_PATH, "r", encoding="utf-8") as f:
+                chunks = json.load(f)
+            retriever.add_documents(chunks)
+            logger.info(f"Loaded {len(chunks)} pre-seeded chunks into memory.")
+
+    llm = get_llm_client()
+    app = build_sentinel_rag_graph(retriever=retriever, llm_client=llm)
+    return app
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Saves serialized evaluation metrics upon test suite completion."""
+    if EVAL_RESULTS_LOG:
+        with open(RESULTS_OUTPUT_PATH, "w", encoding="utf-8") as f:
+            json.dump(EVAL_RESULTS_LOG, f, indent=2)
+        logger.info(f"Wrote {len(EVAL_RESULTS_LOG)} evaluation scores to {RESULTS_OUTPUT_PATH}")
+
+
+========================================================================
+Verification commands, checklist and findings
+========================================================================
+# Checkpoint 1 · Retrieval verification
+
+On 22 November 2026, all four acceptance tests passed using two independently initialized native Windows PostgreSQL 16.15 servers, pgvector 0.8.6 and the pinned BGE and MiniLM CPU checkpoints. The run took 96.43 seconds with cached weights on an AMD Ryzen 7 260. Compose v5.8.0 validated the service definitions. Container boot, tmpfs operation and Phoenix startup remain unverified. The Docker engine pipe was absent and the registered Ubuntu WSL distribution could not mount its missing virtual disk.
+
+## PASS/FAIL checklist
+
+| Check | Pass condition | Native observation |
+|---|---|---|
+| 1.1 Repeatability | All 20 queries have identical ordered top-20 dense IDs, distances within absolute tolerance 0.000001, and identical final top five after opposite insertion orders | PASS. Largest distance difference was zero. A separate 21-way equal-distance tie at the cutoff also passed. |
+| 1.2 Planner | The CI dense query uses a sequential scan. The production dense query uses an index scan on `idx_chunks_hnsw` with strict iterative scanning and `ef_search=100` | PASS. Both JSON plans are in the pytest report. |
+| 1.3 Identifier | The unique target for `enable_bitmapscan` ranks first after fusion and reranking, matching or beating the dense rank | PASS. Dense rank 5, fused rank 1, final rank 1. |
+| 1.4 ANN fidelity | Mean HNSW Recall@10 across 50 distinct queries ≥ 0.95, with the exact and ANN plans checked for each query | PASS. 1.000, or 500/500 exact neighbor memberships recovered. HNSW P95 1.916 ms and exact P95 1.794 ms. |
+| Container acceptance | Both Compose clusters start, schema initializes, all four tests pass with exit code 0 on those clusters | Pending Docker execution log. |
+
+The evidence includes per-query IDs, both cluster identifiers, versions and planned access paths. Latencies include transaction-local planner settings, the dense SELECT and fetching rows over loopback on an open connection. Encoding, connection setup, EXPLAIN, fusion and reranking are outside that timing. The 50 probes are authored test inputs covering the four repository documents. The corpus consists of 22 chunks. Neither the probes nor the content establish production traffic representativeness. [Pytest report](../artifacts/checkpoint_1_report.json) · [Index audit](../artifacts/checkpoint_1_index_audit.json)
+
+## Reproduce with Docker
+
+Use PowerShell from the repository root with a running Linux Docker engine, Docker Compose, and uv. The published image tags in the brief can move. The image-ID command below records the resolved versions. Use the two disposable databases created by these commands. The seeder replaces the selected database's `rag_chunks` in a transaction. The tests create and remove uniquely named databases inside each cluster. The Compose development role has the necessary privileges.
+
+```powershell
+uv venv --python 3.11 .venv-cp1
+uv pip install --python .venv-cp1/Scripts/python.exe -r requirements-cp1.txt
+$py = ".\.venv-cp1\Scripts\python.exe"
+$env:OMP_NUM_THREADS = "3"
+$env:MKL_NUM_THREADS = "3"
+
+$env:PGPORT_HOST = "55431"
+docker compose -p sentinel-cp1-a config --quiet
+docker compose -p sentinel-cp1-a up -d --wait postgres phoenix
+docker compose -p sentinel-cp1-a images
+docker compose -p sentinel-cp1-a exec -T postgres psql -U sentinel_dev -d sentinel_db -c "SELECT version(), extversion FROM pg_extension WHERE extname='vector'"
+docker inspect --format '{{json .HostConfig.Tmpfs}}' (docker compose -p sentinel-cp1-a ps -q postgres)
+$env:PGPORT_HOST = "55432"
+docker compose -p sentinel-cp1-b up -d --wait postgres
+
+$env:DATABASE_URL = "postgresql://sentinel_dev:sentinel_dev_password@127.0.0.1:55431/sentinel_db"
+$env:CP1_SECOND_DATABASE_URL = "postgresql://sentinel_dev:sentinel_dev_password@127.0.0.1:55432/sentinel_db"
+$env:CI_EXACT_KNN = "true"
+New-Item -ItemType Directory -Force artifacts | Out-Null
+& $py scripts/seed_ephemeral_db.py
+if ($LASTEXITCODE) { throw "Seeding failed" }
+& $py -m src.sentinel_rag.db.index_audit --output artifacts/checkpoint_1_cli_audit.json
+if ($LASTEXITCODE) { throw "Standalone index audit failed" }
+& $py -m pytest tests/test_cp1_db_determinism.py --json-report --json-report-file=artifacts/checkpoint_1_report.json
+if ($LASTEXITCODE) { throw "Checkpoint 1 failed" }
+```
+
+To release the disposable services after retaining the log and JSON reports:
+
+```powershell
+$env:PGPORT_HOST = "55432"
+docker compose -p sentinel-cp1-b down
+$env:PGPORT_HOST = "55431"
+docker compose -p sentinel-cp1-a down
+```
+
+The first execution downloads two model snapshots. Keep the Hugging Face cache for repeat runs. Use `HF_HUB_OFFLINE=1` only after the pinned weights have loaded once. A model-load failure is an error on the Checkpoint 1 path. On a port conflict, change the host port and its matching connection URL together. For startup errors, inspect `docker compose -p sentinel-cp1-a logs postgres phoenix`. CPU execution needs no API key or GPU. The checkpoint uses the schema's 384-dimensional vectors. Changing the embedding dimension requires a matching schema, index, validation change and corpus rebuild.
+
+## Executed architecture
+
+1. The seeder reads four UTF-8 Markdown files in sorted order. Configuration specifies 512-character windows with 64-character overlap. The ID covers source document, chunk ordinal and LF-normalized text in an unambiguous SHA-256 input. The real BGE model encodes each passage. The seeder writes chunks, embeddings, full-text vectors and indexes in PostgreSQL. The repeatability experiment deliberately reverses file order on its second independent server. [Seeder](../scripts/seed_ephemeral_db.py) · [Database schema](../src/sentinel_rag/db/schema.sql)
+2. A query enters the same PostgreSQL retriever that the existing graph factory selects when a PostgreSQL URL is configured. It embeds the BGE retrieval instruction plus query, obtains up to 20 dense neighbors and up to 20 English full-text hits from one repeatable-read snapshot, and computes weighted reciprocal rank fusion. The two weights default to 1. Each result retains the available branch ranks, fused score, and cosine distance when the dense list included it. [Retriever](../src/sentinel_rag/db/retriever.py) · [Factory](../src/db/vector_store.py)
+3. The neural cross-encoder scores up to 20 fused query-passage pairs. Final results sort by descending rerank score, then fused score, then chunk ID. The normal factory returned the five requested chunks in a separate live production-mode query. Model scores are ordering signals. Calibration as probabilities of relevance would require labeled data. [Reranker](../src/sentinel_rag/reranker/cross_encoder.py)
+4. The auditor compares the two dense paths before fusion. It alternates which runs first, checks both plans, and retains raw neighbor IDs and timings. All 50 exact top-ten lists also agreed with an independent NumPy float64 brute-force calculation. Its largest absolute distance discrepancy was 1.80 × 10⁻⁷. [Audit utility](../src/sentinel_rag/db/index_audit.py) · [Queries](../tests/fixtures/cp1_index_queries.txt) · [Acceptance tests](../tests/test_cp1_db_determinism.py)
+
+## Mathematical scope and prior art
+
+Cosine distance is one minus the normalized dot product for finite nonzero vectors. Exact mode sorts by distance and the bytewise chunk ID, which gives a total order on a fixed input. The repeatability result applies to this corpus, software, CPU and pinned models. In production mode the code discourages sequential scans only for the dense search so even the tiny validation corpus exercises HNSW. Iterative scanning can stop at its tuple or memory limit. Strict ordering alone provides no lower bound on filtered recall. [pgvector iterative scans](https://github.com/pgvector/pgvector#iterative-index-scans)
+
+For each candidate, each ranked list containing it contributes its nonnegative weight divided by 60 plus its one-based rank, i.e. `weight / (60 + rank)`. Missing branches contribute zero. Thus a hit with both ranks equal to one attains the maximum possible score of `(w_vec + w_lex) / 61`. ANN Recall@10 is the cardinality of the intersection with the exact ten divided by ten, averaged equally across queries. Short ANN lists lose credit for missing IDs. The audit rejects a corpus too small for a nontrivial comparison. These measures answer different questions from document relevance or answer correctness.
+
+| Source and access | Evidence bearing on this checkpoint |
+|---|---|
+| Cormack, Clarke and Büttcher, SIGIR 2009. Original two-page paper retrieved. DOI 10.1145/1571941.1572114. | Introduced the reciprocal-rank sum and examined k=60 on TREC and LETOR rankings. Those experiments supply prior art for fusion. They do not measure this corpus. [Paper](https://cormack.uwaterloo.ca/cormack/cormacksigir09-rrf.pdf) |
+| Malkov and Yashunin, arXiv 2016, revised 2018. Abstract reviewed. | Describes a hierarchical proximity graph and approximate nearest-neighbor experiments. Sentinel uses the pgvector implementation. [Paper](https://arxiv.org/abs/1603.09320) |
+| Nogueira and Cho, arXiv 2019. Abstract reviewed. | Demonstrates pretrained query-passage reranking on TREC-CAR and MS MARCO, reporting 27% relative MRR@10 improvement over the earlier MS MARCO result. Different model, dataset and endpoint preclude a numerical comparison here. [Paper](https://arxiv.org/abs/1901.04085) |
+| PostgreSQL 16 and pgvector documentation. Relevant implementation sections reviewed. | PostgreSQL implements cover-density ranking through `ts_rank_cd`. Calling it BM25 would misdescribe the scoring rule. pgvector already documents hybrid full-text search, RRF, cross-encoders and exact-versus-approximate recall monitoring. [PostgreSQL ranking](https://www.postgresql.org/docs/16/textsearch-controls.html#TEXTSEARCH-RANKING) · [Hybrid search](https://github.com/pgvector/pgvector#hybrid-search) · [Index monitoring](https://github.com/pgvector/pgvector#monitoring) |
+| BAAI and Sentence Transformers model cards. Model identities and revisions checked. | Released neural checkpoints provide both inference stages. Both loaded and consumed the versioned texts locally. [BGE](https://huggingface.co/BAAI/bge-small-en-v1.5) · [MiniLM](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2) |
+
+Checkpoint 1 is a working integration of established methods on the native test host. It supplies a reproducible insertion-order and index-plan regression test. The narrow prior-art check establishes that the constituent retrieval algorithms and index comparison predate this project. Scientific originality of the full CI system, production superiority, publication readiness and cost savings remain open. A discriminating future experiment would hold corpus and generator fixed, independently vary ANN construction and a true retrieval fault, then measure detection and false-block rates on held-out questions against dense-only, hybrid and exact-reference gates. Filter selectivity, index size and repeated builds matter because 22 chunks fit inside the configured HNSW search breadth of 100.
+
+## Audit findings and boundaries
+
+The starting revision was `79400a4b3d3cbb07a2b187aedc58cf0700c21d93` with 47 tracked files. This checkpoint traced the seeder, storage schema, retrieval, reranking, graph factory, and relevant tests and configuration. The later graph, evaluators, production instrumentation, workflows and benchmark evidence have received an initial source inspection. They still require their own checkpoint audits and executions.
+
+| Severity | Finding at the starting revision | Disposition |
+|---|---|---|
+| High | `src/db/vector_store.py:78` and `src/reranker/cross_encoder.py:67` silently changed model algorithms on load failure. | Neural paths now propagate model-load errors. Explicit offline fixtures remain available for legacy tests. Pinned real weights were loaded and scored on CPU. |
+| High | `src/db/vector_store.py:143` returned a dense list without lexical retrieval or RRF. `src/db/schema.sql` lacked a text-search column and GIN index. | The PostgreSQL factory and canonical schema now use both paths. The identifier improved four ranks on this corpus. |
+| Medium | `scripts/seed_ephemeral_db.py:108` truncated the hash to 16 hexadecimal characters. The splitter also discarded configured overlap on separator paths. The original Dockerfile seeded offline JSON during build. | The ephemeral seeder now retains all 64 hex digits, enforces overlap, and validates embeddings. The new Compose seed service targets PostgreSQL at runtime when starting the API stack. Docker runtime confirmation is pending. |
+| High | All 100 stored baseline records exactly match a fresh call to the seeded fixture generator in `scripts/synthesize_goldens.py:182`. Lines 53 and 82 of `scripts/fault_injection_benchmark.py` directly perturb metric values. | Historical tables are labeled as simulations. They cannot establish fault detection or causal attribution. |
+| High | The PR file contains 100 rows but only 18 distinct prompts after stripping generated variant labels. The nightly file repeats 100 raw prompts across 1,000 rows. | Checkpoint 1 uses a separate versioned set of 50 explicit probes. Validation of real-world query diversity and held-out relevance remains pending. |
+| High | The legacy Holm helper continues after a non-rejection. At alpha 0.05 it flags the final two of [0.020, 0.021, 0.022, 0.023] even though the first ordered p-value exceeds 0.05/4. The blocking expression also ignores the computed Holm decision. | Confirmed independently of the retrieval path. Statistical gate repair and evaluation belong to Checkpoint 5. [Gate implementation](../scripts/gatekeeper.py) |
+| Open | The existing graph can select a rule-based generator. This run made no generator, judge, Phoenix trace, GitHub Actions, or full API claims. | Checkpoint 2 and later implementation are gated on the user's Docker test log. A system-wide literature search, line-by-line downstream audit and final scientific verdict remain pending. |
+
+The configured lexical branch uses the English text-search dictionary. Subword identifiers, multilingual text, duplicate documents at ANN rank ten, selective filters, empty categories and changes in model revision can affect outcomes. Connection and planner settings are transaction-local and connections close before neural reranking. Load testing, concurrent writes, connection pooling and cross-platform numerical repeatability have yet to be measured. The exact-ID overlap metric counts substitutions at tied distances as misses. [PostgreSQL text search](https://www.postgresql.org/docs/16/textsearch-controls.html)
