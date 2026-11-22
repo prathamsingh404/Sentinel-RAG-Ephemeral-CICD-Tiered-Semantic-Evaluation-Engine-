@@ -113,3 +113,31 @@ def test_query_plans(stack, monkeypatch, json_metadata):
         assert cur.fetchone()["hnsw.iterative_scan"] == "strict_order"
         cur.execute("SHOW hnsw.ef_search")
         assert cur.fetchone()["hnsw.ef_search"] == "100"
+
+
+def test_identifier_rank(stack, monkeypatch, json_metadata):
+    dbs, embedder, reranker = stack
+    monkeypatch.setenv("CI_EXACT_KNN", "true")
+    reader = HybridPGVectorRetriever(dbs[0], embedder, reranker)
+    identifier = "enable_bitmapscan"
+    q = identifier
+    with snapshot(dbs[0]) as cur:
+        cur.execute("SELECT chunk_id FROM rag_chunks WHERE strpos(content,%s)>0", (identifier,))
+        targets = cur.fetchall()
+        assert len(targets) == 1
+        target = targets[0]["chunk_id"]
+        dense = dense_search(cur, vector_literal(embedder.embed_query(q)), 20, exact=True)
+    dense_rank = next((i for i, r in enumerate(dense, 1) if r["chunk_id"] == target), None)
+    fused = reader.candidates(q)
+    hits = reader.retrieve_and_rerank(q)
+    json_metadata.update(query=q, target=target, dense_rank=dense_rank,
+                         fused_ids=[h["chunk_id"] for h in fused], reranked=hits)
+    assert fused[0]["chunk_id"] == target
+    assert fused[0]["lex_rank"] == 1
+    assert hits[0]["chunk_id"] == target
+    assert len(hits) == 5
+    for hit in fused:
+        expected = sum(1 / (60 + r) for r in (hit["vec_rank"], hit["lex_rank"]) if r is not None)
+        assert hit["rrf_score"] == pytest.approx(expected)
+    assert all(0 <= hit["rerank_score"] <= 1 for hit in hits)
+    assert reader.candidates(q, category="absent-category") == []
