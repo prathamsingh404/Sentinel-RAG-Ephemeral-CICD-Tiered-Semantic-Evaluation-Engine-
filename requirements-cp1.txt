@@ -1,0 +1,9 @@
+# Python 3.11, CPU. Model revisions live beside their loaders.
+numpy==2.2.6
+psycopg2-binary==2.9.10
+PyYAML==6.0.3
+pytest==8.4.2
+sentence-transformers==5.1.2
+transformers==4.57.1
+torch==2.8.0
+pytest-json-report==1.5.0
