@@ -19,8 +19,9 @@ dependencies = [
     "pgvector>=0.2.5",
     "langgraph>=0.0.30",
     "langchain-core>=0.1.30",
-    "sentence-transformers>=2.5.1",
+    "sentence-transformers>=5.1.2,<6",
     "pytest>=8.0.0",
+    "pytest-json-report==1.5.0",
     "deepeval>=0.21.0"
 ]
 
