@@ -94,3 +94,35 @@ def fuse(dense, lexical, weights, limit):
             hit[field] = rank
             hit["rrf_score"] += weight / (60 + rank)
     return sorted(merged.values(), key=lambda h: (-h["rrf_score"], h["chunk_id"]))[:limit]
+
+
+class HybridPGVectorRetriever:
+    def __init__(self, db_url, embedding_client=None, reranker=None, *, vec_weight=1.0, lex_weight=1.0):
+        self.db_url = db_url
+        self.embedder = embedding_client or SentenceTransformerEmbedder()
+        self.reranker = reranker or CrossEncoderReranker()
+        self.weights = (vec_weight, lex_weight)
+        if not all(math.isfinite(w) and w >= 0 for w in self.weights) or not any(self.weights):
+            raise ValueError("At least one retrieval weight must be positive and both finite/nonnegative")
+        mode = os.getenv("CI_EXACT_KNN", "false").strip().lower()
+        if mode not in {"true", "1", "yes", "false", "0", "no"}:
+            raise ValueError("Invalid CI_EXACT_KNN setting")
+        self.is_ci_deterministic = mode in {"true", "1", "yes"}
+
+    def candidates(self, query, limit=20, *, category=None):
+        if limit < 1:
+            raise ValueError("Candidate limit must be positive")
+        vector = vector_literal(self.embedder.embed_query(query))
+        stmt = """SELECT chunk_id, doc_id, chunk_index, category, content
+                  FROM rag_chunks, websearch_to_tsquery('english', %s) AS q
+                  WHERE content_tsv @@ q"""
+        params = [query]
+        if category is not None:
+            stmt += " AND category = %s"
+            params.append(category)
+        stmt += ' ORDER BY ts_rank_cd(content_tsv, q) DESC, chunk_id COLLATE "C" LIMIT %s'
+        with snapshot(self.db_url) as cur:
+            cur.execute(stmt, [*params, limit])
+            lexical = cur.fetchall()
+            dense = dense_search(cur, vector, limit, exact=self.is_ci_deterministic, category=category)
+        return fuse(dense, lexical, self.weights, limit)
