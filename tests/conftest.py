@@ -6,11 +6,6 @@ import os
 import pytest
 from typing import List, Dict, Any
 
-from src.agent.graph import build_sentinel_rag_graph
-from src.agent.nodes import get_llm_client
-from src.db.vector_store import InMemoryVectorRetriever, DeterministicPGVectorRetriever, get_embedder
-from src.reranker.cross_encoder import get_reranker
-
 logger = logging.getLogger(__name__)
 
 GOLDEN_PR_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "golden_dataset_pr.json")
@@ -31,17 +26,18 @@ def golden_cases() -> List[Dict[str, Any]]:
 @pytest.fixture(scope="session")
 def rag_application():
     """Initializes and yields the compiled Sentinel-RAG application."""
+    from src.agent.graph import build_sentinel_rag_graph
+    from src.agent.nodes import get_llm_client
+    from src.db.vector_store import InMemoryVectorRetriever, get_embedder, get_retriever
+    from src.reranker.cross_encoder import get_reranker
+
     embedder = get_embedder()
     reranker = get_reranker()
     db_url = os.getenv("DATABASE_URL")
 
     if db_url and db_url.startswith("postgres"):
-        logger.info(f"Conftest: using PostgreSQL pgvector container at {db_url}")
-        retriever = DeterministicPGVectorRetriever(
-            db_url=db_url,
-            embedding_client=embedder,
-            reranker=reranker,
-        )
+        logger.info("Using the configured PostgreSQL database")
+        retriever = get_retriever(db_url=db_url)
     else:
         logger.info("Conftest: initializing InMemoryVectorRetriever with seeded corpus.")
         retriever = InMemoryVectorRetriever(
