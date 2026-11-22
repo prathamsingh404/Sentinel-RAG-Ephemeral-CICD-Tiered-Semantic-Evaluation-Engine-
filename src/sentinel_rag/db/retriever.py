@@ -1,0 +1,36 @@
+"""Dense cosine search, English cover-density search and weighted rank fusion."""
+
+import math
+import os
+from contextlib import closing, contextmanager
+from functools import cached_property
+
+import psycopg2
+from psycopg2.extras import RealDictCursor
+
+from ..reranker.cross_encoder import CrossEncoderReranker
+
+MODEL = "BAAI/bge-small-en-v1.5"
+REVISION = "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"
+
+
+class SentenceTransformerEmbedder:
+    def __init__(self, model_name=MODEL):
+        self.model_name = model_name
+
+    @cached_property
+    def model(self):
+        from sentence_transformers import SentenceTransformer
+
+        return SentenceTransformer(self.model_name, device="cpu",
+                                   revision=REVISION if self.model_name == MODEL else None)
+
+    def embed_documents(self, texts):
+        return self.model.encode(texts, normalize_embeddings=True, show_progress_bar=False).tolist()
+
+    def embed_query(self, text):
+        if not text.strip():
+            raise ValueError("Expected a nonempty query")
+        if self.model_name == MODEL:
+            text = "Represent this sentence for searching relevant passages: " + text
+        return self.embed_documents([text])[0]
