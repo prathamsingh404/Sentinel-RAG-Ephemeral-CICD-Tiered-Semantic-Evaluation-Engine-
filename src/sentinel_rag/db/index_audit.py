@@ -23,3 +23,16 @@ def read_queries(path=PROBES):
     if len(queries) != 50 or len(set(queries)) != 50:
         raise ValueError("The Checkpoint 1 audit requires exactly 50 distinct queries")
     return queries
+
+
+def verify_plan(plan, exact):
+    nodes = [plan]
+    scans = []
+    while nodes:
+        node = nodes.pop()
+        if node.get("Relation Name") == "rag_chunks":
+            scans.append((node["Node Type"], node.get("Index Name")))
+        nodes.extend(node.get("Plans", []))
+    required = ("Seq Scan", None) if exact else ("Index Scan", "idx_chunks_hnsw")
+    if scans != [required]:
+        raise RuntimeError(f"Expected {required}, observed {scans}")
