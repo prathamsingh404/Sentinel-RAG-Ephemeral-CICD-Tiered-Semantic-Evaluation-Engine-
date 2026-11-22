@@ -22,3 +22,9 @@ CREATE TABLE IF NOT EXISTS rag_chunks (
     metadata jsonb DEFAULT '{}'::jsonb,
     created_at timestamptz DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Upgrade the original development schema when the ephemeral seeder is reused.
+ALTER TABLE rag_chunks ADD COLUMN IF NOT EXISTS chunk_index integer,
+                       ADD COLUMN IF NOT EXISTS category text,
+                       ADD COLUMN IF NOT EXISTS content_tsv tsvector
+                           GENERATED ALWAYS AS (to_tsvector('english', content)) STORED;
