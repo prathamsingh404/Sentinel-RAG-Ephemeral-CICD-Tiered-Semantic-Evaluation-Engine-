@@ -1,6 +1,6 @@
-# Sentinel-RAG Empirical Fault-Injection Benchmark Report
+# Sentinel-RAG Historical Fault-Injection Simulation
 
-This document records the empirical results of executing `scripts/fault_injection_benchmark.py` across 100 test cases from the version-controlled Golden Dataset (`data/golden_dataset_pr.json`).
+The tables below describe simulated score changes. The baseline generator samples metric distributions, and the fault script perturbs those scores directly. The chunking and prompt changes described in the scenarios are hypothetical. Real fault-detection rates, attribution accuracy and false-positive rates still require paired pipeline executions. See [the Checkpoint 1 audit](CHECKPOINT_1.md).
 
 ---
 
