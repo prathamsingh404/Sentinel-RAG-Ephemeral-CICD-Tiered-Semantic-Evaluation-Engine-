@@ -36,3 +36,44 @@ def verify_plan(plan, exact):
     required = ("Seq Scan", None) if exact else ("Index Scan", "idx_chunks_hnsw")
     if scans != [required]:
         raise RuntimeError(f"Expected {required}, observed {scans}")
+
+
+def run_audit(db_url, queries, embedder, output=OUTPUT):
+    if len(queries) != 50 or len(set(queries)) != 50:
+        raise ValueError("Expected 50 distinct queries")
+    vectors = [vector_literal(embedder.embed_query(q)) for q in queries]
+    k = 10
+    measurements = []
+    with snapshot(db_url) as cur:
+        cur.execute("SELECT version() AS server, extversion FROM pg_extension WHERE extname='vector'")
+        server = dict(cur.fetchone())
+        cur.execute("SELECT chunk_id, md5(embedding::text) AS vector_hash FROM rag_chunks ORDER BY chunk_id")
+        corpus = cur.fetchall()
+        if len(corpus) <= k:
+            raise ValueError("Audit needs more than k chunks for a nontrivial neighbor comparison")
+        for i, (query, vector) in enumerate(zip(queries, vectors, strict=True)):
+            sample = {"query": query}
+            for exact in ((True, False) if i % 2 == 0 else (False, True)):
+                label = "exact" if exact else "hnsw"
+                verify_plan(dense_search(cur, vector, k, exact=exact, explain=True), exact)
+                start = perf_counter()
+                hits = dense_search(cur, vector, k, exact=exact)
+                sample[label + "_ms"] = (perf_counter() - start) * 1000
+                sample[label + "_ids"] = [hit["chunk_id"] for hit in hits]
+            if len(set(sample["exact_ids"])) != k:
+                raise ValueError("Exact reference has fewer than ten distinct neighbors")
+            sample["recall_at_10"] = len(set(sample["exact_ids"]) & set(sample["hnsw_ids"])) / k
+            measurements.append(sample)
+    report = dict(server=server, model=MODEL, revision=REVISION, python=platform.python_version(),
+                  dependencies={p: version(p) for p in ("torch", "sentence-transformers", "transformers",
+                                                         "psycopg2-binary", "numpy")},
+                  corpus_chunks=len(corpus), corpus_digest=hashlib.sha256(json.dumps(corpus).encode()).hexdigest(),
+                  query_count=len(queries), k=k, hnsw_recall_at_10=mean(r["recall_at_10"] for r in measurements),
+                  latency_scope="Client SET LOCAL, dense SELECT and fetch on an open connection, excluding EXPLAIN and encoding",
+                  samples=measurements)
+    for label in ("exact", "hnsw"):
+        times = sorted(s[label + "_ms"] for s in measurements)
+        report[label + "_p95_ms"] = times[math.ceil(0.95 * len(times)) - 1]
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    return report
