@@ -42,3 +42,9 @@ def snapshot(db_url):
         conn.set_session(isolation_level="REPEATABLE READ", readonly=True)
         with conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
             yield cur
+
+
+def vector_literal(vector):
+    if len(vector) != 384 or not all(map(math.isfinite, vector)) or not any(vector):
+        raise ValueError("Cosine search requires a finite, nonzero 384-dimensional embedding")
+    return "[" + ",".join(map(str, vector)) + "]"
