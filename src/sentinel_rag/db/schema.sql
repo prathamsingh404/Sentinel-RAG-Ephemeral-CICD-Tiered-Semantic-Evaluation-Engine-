@@ -28,3 +28,9 @@ ALTER TABLE rag_chunks ADD COLUMN IF NOT EXISTS chunk_index integer,
                        ADD COLUMN IF NOT EXISTS category text,
                        ADD COLUMN IF NOT EXISTS content_tsv tsvector
                            GENERATED ALWAYS AS (to_tsvector('english', content)) STORED;
+
+CREATE INDEX IF NOT EXISTS idx_chunks_tsv ON rag_chunks USING gin (content_tsv);
+CREATE INDEX IF NOT EXISTS idx_chunks_hnsw ON rag_chunks USING hnsw (embedding vector_cosine_ops)
+    WITH (m = 16, ef_construction = 200);
+DROP INDEX IF EXISTS idx_rag_chunks_embedding_hnsw;
+CREATE INDEX IF NOT EXISTS idx_rag_chunks_doc_id ON rag_chunks (doc_id);
