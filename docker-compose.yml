@@ -1,20 +1,19 @@
-version: '3.8'
-
 services:
   # Ephemeral PostgreSQL with pgvector extension
   postgres:
     image: pgvector/pgvector:pg16
-    container_name: sentinel-pgvector
     environment:
       POSTGRES_USER: sentinel_dev
       POSTGRES_PASSWORD: sentinel_dev_password
       POSTGRES_DB: sentinel_db
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${PGPORT_HOST:-5432}:5432"
+    volumes:
+      - ./src/sentinel_rag/db/schema.sql:/docker-entrypoint-initdb.d/10-sentinel.sql:ro
     tmpfs:
       - /var/lib/postgresql/data:rw,noexec,nosuid,size=512m
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U sentinel_dev -d sentinel_db"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U sentinel_dev -d sentinel_db"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -22,21 +21,34 @@ services:
   # Arize Phoenix distributed tracing & observability collector
   phoenix:
     image: arizephoenix/phoenix:latest
-    container_name: sentinel-phoenix
     ports:
-      - "6006:6006" # Web UI and OTel OTLP collector
+      - "127.0.0.1:6006:6006" # Web UI and OTel OTLP collector
     environment:
       - PHOENIX_PORT=6006
 
-  # Sentinel-RAG FastAPI Serving API
-  api:
+  seed:
+    image: sentinel-rag-local
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: sentinel-api
+    command: ["python", "scripts/seed_ephemeral_db.py"]
+    volumes:
+      - models:/root/.cache/huggingface
+    environment:
+      DATABASE_URL: postgresql://sentinel_dev:sentinel_dev_password@postgres:5432/sentinel_db
     depends_on:
       postgres:
         condition: service_healthy
+
+  # Sentinel-RAG FastAPI Serving API
+  api:
+    image: sentinel-rag-local
+    pull_policy: never
+    volumes:
+      - models:/root/.cache/huggingface
+    depends_on:
+      seed:
+        condition: service_completed_successfully
       phoenix:
         condition: service_started
     ports:
@@ -46,6 +58,9 @@ services:
       - PHOENIX_COLLECTOR_ENDPOINT=http://phoenix:6006/v1/traces
       - CI_EXACT_KNN=false
       - ENVIRONMENT=development
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+
+volumes:
+  models:
 
