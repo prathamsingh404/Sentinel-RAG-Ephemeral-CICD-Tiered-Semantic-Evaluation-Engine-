@@ -7,16 +7,18 @@ app:
 retrieval:
   chunk_size: 512
   chunk_overlap: 64
-  embedding_model: "sentence-transformers/all-MiniLM-L6-v2"
+  embedding_model: "BAAI/bge-small-en-v1.5"
   embedding_dim: 384
   top_k_initial: 20
   top_k_final: 5
   similarity_metric: "cosine"
+  vec_weight: 1.0
+  lex_weight: 1.0
   force_exact_knn_ci: true
 
 reranker:
   enabled: true
-  model: "cross-encoder/ms-marco-MiniLM-L-6-v2"
+  model: "cross-encoder/ms-marco-MiniLM-L6-v2"
   min_relevance_score: 0.15
 
 agent:
