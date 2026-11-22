@@ -8,9 +8,12 @@ Supports:
 
 import logging
 import os
+from pathlib import Path
 from typing import List, Dict, Any, Optional
 import numpy as np
+import yaml
 
+from src.sentinel_rag.db.retriever import HybridPGVectorRetriever, SentenceTransformerEmbedder, MODEL
 from src.reranker.cross_encoder import BaseReranker, get_reranker
 
 logger = logging.getLogger(__name__)
@@ -60,115 +63,15 @@ class FastDeterministicEmbedder(BaseEmbeddingClient):
         return [self._hash_to_vec(t) for t in texts]
 
 
-class SentenceTransformerEmbedder(BaseEmbeddingClient):
-    """Neural embedding client wrapping sentence_transformers."""
-
-    def __init__(self, model_name: str = "sentence-transformers/all-MiniLM-L6-v2"):
-        self.model_name = model_name
-        self._model = None
-
-    def _get_model(self):
-        if self._model is None:
-            try:
-                from sentence_transformers import SentenceTransformer
-                self._model = SentenceTransformer(self.model_name)
-            except Exception as e:
-                logger.warning(
-                    f"Could not load SentenceTransformer '{self.model_name}' ({e}). "
-                    "Falling back to FastDeterministicEmbedder."
-                )
-                self._model = FastDeterministicEmbedder()
-        return self._model
-
-    def embed_query(self, text: str) -> List[float]:
-        model = self._get_model()
-        if isinstance(model, FastDeterministicEmbedder):
-            return model.embed_query(text)
-        vec = model.encode(text, normalize_embeddings=True)
-        return vec.tolist()
-
-    def embed_documents(self, texts: List[str]) -> List[List[float]]:
-        model = self._get_model()
-        if isinstance(model, FastDeterministicEmbedder):
-            return model.embed_documents(texts)
-        vecs = model.encode(texts, normalize_embeddings=True)
-        return vecs.tolist()
-
-
 def get_embedder(model_name: Optional[str] = None, use_fast: bool = False) -> BaseEmbeddingClient:
     """Factory returning embedding client."""
     if use_fast or model_name == "fast-deterministic" or os.getenv("USE_FAST_EMBEDDER", "false").lower() == "true":
         return FastDeterministicEmbedder()
-    return SentenceTransformerEmbedder(model_name or "sentence-transformers/all-MiniLM-L6-v2")
+    return SentenceTransformerEmbedder(model_name or MODEL)
 
 
-class DeterministicPGVectorRetriever:
-    """PostgreSQL pgvector retriever with Exact-KNN determinism enforcement in CI."""
-
-    def __init__(
-        self,
-        db_url: str,
-        embedding_client: Optional[BaseEmbeddingClient] = None,
-        reranker: Optional[BaseReranker] = None,
-    ):
-        self.db_url = db_url
-        self.embedder = embedding_client or get_embedder()
-        self.reranker = reranker or get_reranker()
-        self.is_ci_deterministic = (
-            os.getenv("CI_EXACT_KNN", "false").lower() in ("true", "1", "yes")
-        )
-
-    def retrieve_and_rerank(
-        self,
-        query: str,
-        top_k_initial: int = 20,
-        top_k_final: int = 5,
-    ) -> List[Dict[str, Any]]:
-        """Performs two-stage retrieval: vector search + cross-encoder reranking."""
-        import psycopg2
-
-        query_vec = self.embedder.embed_query(query)
-        vec_literal = "[" + ",".join(f"{x:.6f}" for x in query_vec) + "]"
-
-        with psycopg2.connect(self.db_url) as conn:
-            with conn.cursor() as cur:
-                if self.is_ci_deterministic:
-                    # Enforce Exact Nearest Neighbor by bypassing ANN index scans
-                    cur.execute("SET LOCAL enable_indexscan = off;")
-                    cur.execute("SET LOCAL enable_bitmapscan = off;")
-                    cur.execute("SET LOCAL enable_indexonlyscan = off;")
-
-                cur.execute(
-                    """
-                    SELECT chunk_id, doc_id, content, (embedding <=> %s::vector) AS cosine_dist
-                    FROM rag_chunks
-                    ORDER BY embedding <=> %s::vector, chunk_id ASC
-                    LIMIT %s;
-                    """,
-                    (vec_literal, vec_literal, top_k_initial),
-                )
-                rows = cur.fetchall()
-                candidates = [
-                    {
-                        "chunk_id": r[0],
-                        "doc_id": r[1],
-                        "content": r[2],
-                        "cosine_dist": float(r[3]),
-                    }
-                    for r in rows
-                ]
-
-        if not candidates:
-            return []
-
-        # Second-stage cross-encoder reranking
-        pairs = [[query, c["content"]] for c in candidates]
-        scores = self.reranker.predict(pairs)
-        for idx, score in enumerate(scores):
-            candidates[idx]["rerank_score"] = float(score)
-
-        candidates.sort(key=lambda x: (x["rerank_score"], x["chunk_id"]), reverse=True)
-        return candidates[:top_k_final]
+# Retain the original public class name for existing graph callers.
+DeterministicPGVectorRetriever = HybridPGVectorRetriever
 
 
 class InMemoryVectorRetriever:
@@ -243,14 +146,14 @@ def get_retriever(
     """Factory returning configured retriever instance."""
     url = db_url or os.getenv("DATABASE_URL")
     if url and url.startswith("postgres"):
-        try:
-            return DeterministicPGVectorRetriever(
-                db_url=url,
-                embedding_client=embedding_client,
-                reranker=reranker,
-            )
-        except Exception as e:
-            logger.warning(f"Could not connect to PostgreSQL ({e}). Falling back to InMemoryVectorRetriever.")
+        config_path = Path(__file__).resolve().parents[2] / "config/rag_config.yaml"
+        config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        retrieval = config["retrieval"]
+        return HybridPGVectorRetriever(
+            url, embedding_client or SentenceTransformerEmbedder(retrieval["embedding_model"]),
+            reranker or get_reranker(config["reranker"]["model"]),
+            vec_weight=retrieval["vec_weight"], lex_weight=retrieval["lex_weight"],
+        )
     return InMemoryVectorRetriever(
         embedding_client=embedding_client,
         reranker=reranker,
