@@ -1,0 +1,8 @@
+.git
+.venv
+.venv-cp1
+**/__pycache__
+.pytest_cache
+artifacts
+.env
+.env.local
