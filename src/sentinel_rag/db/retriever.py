@@ -126,3 +126,12 @@ class HybridPGVectorRetriever:
             lexical = cur.fetchall()
             dense = dense_search(cur, vector, limit, exact=self.is_ci_deterministic, category=category)
         return fuse(dense, lexical, self.weights, limit)
+
+    def retrieve_and_rerank(self, query, top_k_initial=20, top_k_final=5, *, category=None):
+        if not 1 <= top_k_final <= top_k_initial:
+            raise ValueError("Expected 1 <= top_k_final <= top_k_initial")
+        hits = self.candidates(query, top_k_initial, category=category)
+        scores = self.reranker.predict([(query, hit["content"]) for hit in hits])
+        for hit, score in zip(hits, scores, strict=True):
+            hit["rerank_score"] = score
+        return sorted(hits, key=lambda h: (-h["rerank_score"], -h["rrf_score"], h["chunk_id"]))[:top_k_final]
