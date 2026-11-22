@@ -77,3 +77,17 @@ def run_audit(db_url, queries, embedder, output=OUTPUT):
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--queries", type=Path, default=PROBES)
+    parser.add_argument("--output", type=Path, default=OUTPUT)
+    args = parser.parse_args()
+    report = run_audit(os.environ["DATABASE_URL"], read_queries(args.queries), SentenceTransformerEmbedder(), args.output)
+    print(json.dumps({k: report[k] for k in ("query_count", "hnsw_recall_at_10", "exact_p95_ms", "hnsw_p95_ms")}))
+    return int(report["hnsw_recall_at_10"] < 0.95)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
