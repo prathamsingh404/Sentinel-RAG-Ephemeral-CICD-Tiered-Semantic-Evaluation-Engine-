@@ -17,9 +17,6 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 
 COPY . .
 
-# Pre-seed technical corpus during image build
-RUN python scripts/seed_ephemeral_db.py
-
 EXPOSE 8000
 
 HEALTHCHECK --interval=10s --timeout=5s --retries=3 \
