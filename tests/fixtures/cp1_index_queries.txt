@@ -1,0 +1,50 @@
+What does HNSW store in the upper layers?
+How does IVFFlat partition a collection?
+Which PostgreSQL setting disables an index scan?
+How does increasing the number of probes affect vector retrieval?
+Which operator orders chunks by cosine distance?
+What breaks ties between chunks with equal distances?
+Why would an evaluation compare ANN results against a sequential scan?
+What changes when vectors are inserted in a different order?
+What does ef_construction control?
+How are graph neighbors limited at build time?
+When does quantizing a query vector change its neighbors?
+Which access paths can PostgreSQL use for exact search?
+How can a technical acronym help locate the right passage?
+What is the role of the draft model in speculative decoding?
+How does the target model verify candidate tokens in parallel?
+Which probability ratio governs speculative acceptance?
+How is the residual distribution used after a rejection?
+When is a proposed token accepted unconditionally?
+How does the causal attention mask affect verification?
+Which decoding operation is constrained by memory bandwidth?
+What happens to the remaining draft sequence after rejection?
+What makes batched verification different from single-token decoding?
+How many draft tokens can be proposed before verification?
+Which model determines the final distribution of emitted tokens?
+How does a low draft acceptance rate affect speed?
+How does MLA compress the key-value cache?
+What is the role of the shared latent vector?
+Where does the down-projection matrix appear in inference?
+How is position-dependent information represented in MLA?
+Which cache component is retained for each token?
+Why use a decoupled rotary position embedding?
+How does multi-head attention memory scale with sequence length?
+Which projections can be absorbed into attention weights?
+How does latent dimension affect memory requirements?
+What happens to cached keys after inserting a prefix?
+Which part of an MLA cache requires a positional rotation?
+What is the composition rule for two rotary transformations?
+Why can a position-free vector survive a token shift?
+What is the purpose of virtual pages in a KV cache?
+How are new tokens assigned to memory blocks?
+What data movement can delta rotation avoid?
+How does block allocation interact with fragmentation?
+What changes in the cache when a conversation is edited?
+Which structure maps logical blocks to physical GPU memory?
+What does the Irminsul kernel update?
+How are sequence positions treated after a tool inserts tokens?
+Compare draft verification with cache reuse.
+How do query routing and graph insertion order affect nearest neighbors?
+What is the difference between an embedding distance and a ranking position?
+Which methods reduce repeated computation during inference?
