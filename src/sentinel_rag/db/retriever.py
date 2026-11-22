@@ -34,3 +34,11 @@ class SentenceTransformerEmbedder:
         if self.model_name == MODEL:
             text = "Represent this sentence for searching relevant passages: " + text
         return self.embed_documents([text])[0]
+
+
+@contextmanager
+def snapshot(db_url):
+    with closing(psycopg2.connect(db_url, connect_timeout=10)) as conn:
+        conn.set_session(isolation_level="REPEATABLE READ", readonly=True)
+        with conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+            yield cur
