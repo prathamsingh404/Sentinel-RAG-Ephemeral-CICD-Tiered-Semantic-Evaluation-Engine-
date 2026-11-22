@@ -7,6 +7,8 @@
 [![OpenTelemetry](https://img.shields.io/badge/Telemetry-OpenInference%20%26%20Phoenix-blueviolet.svg)](https://github.com/Arize-ai/phoenix)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
+**Verification status.** The [Checkpoint 1 audit and reproduction commands](docs/CHECKPOINT_1.md) cover the database and retrieval path. The historical fault-injection tables use simulated score distributions. End-to-end regression detection, cost savings and CI runtime still require measurements from the later checkpoints.
+
 ---
 
 ## 1. Executive Summary & Problem Statement
