@@ -48,3 +48,35 @@ def vector_literal(vector):
     if len(vector) != 384 or not all(map(math.isfinite, vector)) or not any(vector):
         raise ValueError("Cosine search requires a finite, nonzero 384-dimensional embedding")
     return "[" + ",".join(map(str, vector)) + "]"
+
+
+def dense_search(cur, vector, k, *, exact, category=None, explain=False):
+    if k < 1:
+        raise ValueError("k must be positive")
+    if exact:
+        cur.execute("SET LOCAL enable_indexscan = off")
+        cur.execute("SET LOCAL enable_bitmapscan = off")
+        cur.execute("SET LOCAL enable_seqscan = on")
+    else:
+        cur.execute("SET LOCAL enable_indexscan = on")
+        cur.execute("SET LOCAL hnsw.ef_search = 100")
+        cur.execute("SET LOCAL hnsw.iterative_scan = strict_order")
+        # Explicit ANN mode, even when a small table is cheaper to scan.
+        cur.execute("SET LOCAL enable_seqscan = off")
+
+    stmt = """SELECT chunk_id, doc_id, chunk_index, category, content,
+                     embedding <=> %s::vector AS cosine_dist FROM rag_chunks"""
+    params = [vector]
+    if category is not None:
+        stmt += " WHERE category = %s"
+        params.append(category)
+    stmt += " ORDER BY cosine_dist"
+    if exact:
+        stmt += ', chunk_id COLLATE "C"'
+    stmt += " LIMIT %s"
+    params.append(k)
+    if explain:
+        cur.execute("EXPLAIN (FORMAT JSON) " + stmt, params)
+        return cur.fetchone()["QUERY PLAN"][0]["Plan"]
+    cur.execute(stmt, params)
+    return cur.fetchall()
