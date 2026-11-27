@@ -1,0 +1,256 @@
+[
+  {
+    "id": "q01",
+    "source": "config/rag_config.yaml",
+    "question": "How many characters does the seeder put in a full chunk by default?",
+    "reference": "The configured chunk size is 512 characters.",
+    "anchor": "chunk_size: 512",
+    "aliases": [
+      "512"
+    ]
+  },
+  {
+    "id": "q02",
+    "source": "config/rag_config.yaml",
+    "question": "How many characters overlap between adjacent chunks?",
+    "reference": "Adjacent chunks overlap by 64 characters.",
+    "anchor": "chunk_overlap: 64",
+    "aliases": [
+      "64"
+    ]
+  },
+  {
+    "id": "q03",
+    "source": "config/rag_config.yaml",
+    "question": "Which embedding checkpoint does the runtime configuration select?",
+    "reference": "The embedding model is BAAI/bge-small-en-v1.5.",
+    "anchor": "BAAI/bge-small-en-v1.5",
+    "aliases": [
+      "bge-small-en-v1.5"
+    ]
+  },
+  {
+    "id": "q04",
+    "source": "config/rag_config.yaml",
+    "question": "How many retrieved passages does the final default context contain?",
+    "reference": "The configured final retrieval count is five passages.",
+    "anchor": "top_k_final: 5",
+    "aliases": [
+      "5",
+      "five"
+    ]
+  },
+  {
+    "id": "q05",
+    "source": "config/eval_thresholds.yaml",
+    "question": "What significance level is configured for the statistical gate?",
+    "reference": "The gate uses alpha 0.05.",
+    "anchor": "alpha: 0.05",
+    "aliases": [
+      "0.05",
+      ".05",
+      "5%",
+      "five percent"
+    ]
+  },
+  {
+    "id": "q06",
+    "source": "config/eval_thresholds.yaml",
+    "question": "What is the minimum Cohen's d required to block on drift?",
+    "reference": "The configured Cohen's d floor is 0.20.",
+    "anchor": "cohens_d_floor: 0.20",
+    "aliases": [
+      "0.20",
+      "0.2",
+      ".20",
+      ".2"
+    ]
+  },
+  {
+    "id": "q07",
+    "source": "config/eval_thresholds.yaml",
+    "question": "Which component owns contextual recall in the metric configuration?",
+    "reference": "The retriever owns contextual recall.",
+    "anchor": "contextual_recall:\n    display_name: \"Contextual Recall\"\n    hard_floor: 0.70\n    component: \"retriever\"",
+    "aliases": [
+      "retriever"
+    ]
+  },
+  {
+    "id": "q08",
+    "source": "config/eval_thresholds.yaml",
+    "question": "What is the fallback absolute hard floor before metric-specific overrides?",
+    "reference": "The absolute hard floor is 0.72.",
+    "anchor": "absolute_hard_floor: 0.72",
+    "aliases": [
+      "0.72",
+      ".72",
+      "72%"
+    ]
+  },
+  {
+    "id": "q09",
+    "source": ".github/workflows/pr-fast-gate.yml",
+    "question": "What is the timeout in minutes for the pull request regression gate job?",
+    "reference": "The quality gate times out after 30 minutes.",
+    "anchor": "timeout-minutes: 30",
+    "aliases": [
+      "30",
+      "thirty"
+    ]
+  },
+  {
+    "id": "q10",
+    "source": ".github/workflows/pr-fast-gate.yml",
+    "question": "What is the name of the database created by the pull request workflow?",
+    "reference": "The workflow creates sentinel_eval_db.",
+    "anchor": "POSTGRES_DB: sentinel_eval_db",
+    "aliases": [
+      "sentinel_eval_db"
+    ]
+  },
+  {
+    "id": "q11",
+    "source": ".github/workflows/pr-fast-gate.yml",
+    "question": "What Python version does the PR workflow install?",
+    "reference": "The workflow installs Python 3.11.",
+    "anchor": "python-version: \"3.11\"",
+    "aliases": [
+      "3.11"
+    ]
+  },
+  {
+    "id": "q12",
+    "source": ".github/workflows/pr-fast-gate.yml",
+    "question": "Which GitHub environment variable is the destination for the gate's Markdown job summary?",
+    "reference": "The gate appends its report to GITHUB_STEP_SUMMARY.",
+    "anchor": "$GITHUB_STEP_SUMMARY",
+    "aliases": [
+      "GITHUB_STEP_SUMMARY"
+    ]
+  },
+  {
+    "id": "q13",
+    "source": "src/sentinel_rag/db/schema.sql",
+    "question": "How many dimensions does the rag_chunks embedding column require?",
+    "reference": "The database column stores a 384-dimensional vector.",
+    "anchor": "vector(384)",
+    "aliases": [
+      "384"
+    ]
+  },
+  {
+    "id": "q14",
+    "source": "src/sentinel_rag/db/schema.sql",
+    "question": "Which operator class does the HNSW index use for embeddings?",
+    "reference": "The HNSW index uses vector_cosine_ops.",
+    "anchor": "vector_cosine_ops",
+    "aliases": [
+      "vector_cosine_ops"
+    ]
+  },
+  {
+    "id": "q15",
+    "source": "src/sentinel_rag/db/schema.sql",
+    "question": "What value of ef_construction is specified in the table's vector index?",
+    "reference": "The HNSW index sets ef_construction to 200.",
+    "anchor": "ef_construction = 200",
+    "aliases": [
+      "200",
+      "two hundred"
+    ]
+  },
+  {
+    "id": "q16",
+    "source": "src/sentinel_rag/db/schema.sql",
+    "question": "Which type of PostgreSQL index is built on content_tsv?",
+    "reference": "The text search column uses a GIN index.",
+    "anchor": "USING gin (content_tsv)",
+    "aliases": [
+      "gin",
+      "generalized inverted"
+    ]
+  },
+  {
+    "id": "q17",
+    "source": "src/api/main.py",
+    "question": "What GET path reports process liveness?",
+    "reference": "The process liveness endpoint is /healthz.",
+    "anchor": "@app.get(\"/healthz\"",
+    "aliases": [
+      "/healthz"
+    ]
+  },
+  {
+    "id": "q18",
+    "source": "src/api/main.py",
+    "question": "At what POST path can a client submit a RAG query?",
+    "reference": "Clients send queries to /v1/rag/query.",
+    "anchor": "@app.post(\"/v1/rag/query\"",
+    "aliases": [
+      "/v1/rag/query"
+    ]
+  },
+  {
+    "id": "q19",
+    "source": "src/api/main.py",
+    "question": "Which response field holds the identifier of the distributed trace?",
+    "reference": "The response returns the trace identifier in trace_id.",
+    "anchor": "trace_id: Optional[str]",
+    "aliases": [
+      "trace_id"
+    ]
+  },
+  {
+    "id": "q20",
+    "source": "src/api/main.py",
+    "question": "What environment label does the health endpoint return when ENVIRONMENT is unset?",
+    "reference": "The default environment label is development.",
+    "anchor": "os.getenv(\"ENVIRONMENT\", \"development\")",
+    "aliases": [
+      "development"
+    ]
+  },
+  {
+    "id": "q21",
+    "source": "scripts/seed_ephemeral_db.py",
+    "question": "Which hash function turns the seeder's chunk identity into its primary key?",
+    "reference": "The seeder hashes each chunk identity with SHA-256.",
+    "anchor": "hashlib.sha256(identity.encode())",
+    "aliases": [
+      "sha256",
+      "sha-256",
+      "sha 256"
+    ]
+  },
+  {
+    "id": "q22",
+    "source": "scripts/seed_ephemeral_db.py",
+    "question": "Which SQL command removes existing rows before the corpus bulk insert?",
+    "reference": "The seeder executes TRUNCATE rag_chunks.",
+    "anchor": "TRUNCATE rag_chunks",
+    "aliases": [
+      "truncate"
+    ]
+  },
+  {
+    "id": "q23",
+    "source": "scripts/seed_ephemeral_db.py",
+    "question": "Which SQL command refreshes planner statistics after all chunks are inserted?",
+    "reference": "The seeder runs ANALYZE rag_chunks after the bulk insert.",
+    "anchor": "ANALYZE rag_chunks",
+    "aliases": [
+      "analyze"
+    ]
+  },
+  {
+    "id": "q24",
+    "source": "scripts/seed_ephemeral_db.py",
+    "question": "What is the output filename used when the seeder has no database URL?",
+    "reference": "The offline seeder writes seeded_chunks.json.",
+    "anchor": "data/seeded_chunks.json",
+    "aliases": [
+      "seeded_chunks.json"
+    ]
+  }
+]
