@@ -97,11 +97,16 @@ def fuse(dense, lexical, weights, limit):
 
 
 class HybridPGVectorRetriever:
-    def __init__(self, db_url, embedding_client=None, reranker=None, *, vec_weight=1.0, lex_weight=1.0):
+    def __init__(self, db_url, embedding_client=None, reranker=None, *, vec_weight=1.0, lex_weight=1.0,
+                 top_k_initial=20, top_k_final=5):
         self.db_url = db_url
         self.embedder = embedding_client or SentenceTransformerEmbedder()
         self.reranker = reranker or CrossEncoderReranker()
         self.weights = (vec_weight, lex_weight)
+        if not 1 <= top_k_final <= top_k_initial:
+            raise ValueError("Expected 1 <= top_k_final <= top_k_initial")
+        self.top_k_initial = top_k_initial
+        self.top_k_final = top_k_final
         if not all(math.isfinite(w) and w >= 0 for w in self.weights) or not any(self.weights):
             raise ValueError("At least one retrieval weight must be positive and both finite/nonnegative")
         mode = os.getenv("CI_EXACT_KNN", "false").strip().lower()
@@ -112,7 +117,10 @@ class HybridPGVectorRetriever:
     def candidates(self, query, limit=20, *, category=None):
         if limit < 1:
             raise ValueError("Candidate limit must be positive")
-        vector = vector_literal(self.embedder.embed_query(query))
+        if not query.strip():
+            raise ValueError("Expected a nonempty query")
+        vec_weight, lex_weight = self.weights
+        vector = vector_literal(self.embedder.embed_query(query)) if vec_weight else None
         stmt = """SELECT chunk_id, doc_id, chunk_index, category, content
                   FROM rag_chunks, websearch_to_tsquery('english', %s) AS q
                   WHERE content_tsv @@ q"""
@@ -122,12 +130,20 @@ class HybridPGVectorRetriever:
             params.append(category)
         stmt += ' ORDER BY ts_rank_cd(content_tsv, q) DESC, chunk_id COLLATE "C" LIMIT %s'
         with snapshot(self.db_url) as cur:
-            cur.execute(stmt, [*params, limit])
-            lexical = cur.fetchall()
-            dense = dense_search(cur, vector, limit, exact=self.is_ci_deterministic, category=category)
+            lexical = []
+            if lex_weight:
+                cur.execute(stmt, [*params, limit])
+                lexical = cur.fetchall()
+            dense = []
+            if vector is not None:
+                dense = dense_search(cur, vector, limit, exact=self.is_ci_deterministic, category=category)
         return fuse(dense, lexical, self.weights, limit)
 
-    def retrieve_and_rerank(self, query, top_k_initial=20, top_k_final=5, *, category=None):
+    def retrieve_and_rerank(self, query, top_k_initial=None, top_k_final=None, *, category=None):
+        if top_k_final is None:
+            top_k_final = self.top_k_final
+        if top_k_initial is None:
+            top_k_initial = max(self.top_k_initial, top_k_final)
         if not 1 <= top_k_final <= top_k_initial:
             raise ValueError("Expected 1 <= top_k_final <= top_k_initial")
         hits = self.candidates(query, top_k_initial, category=category)

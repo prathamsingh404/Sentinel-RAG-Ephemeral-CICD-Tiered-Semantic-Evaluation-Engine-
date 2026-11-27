@@ -36,7 +36,8 @@ def init_telemetry(project_name: str = "sentinel-rag-engine") -> Optional[object
         tracer_provider = register(
             project_name=project_name,
             endpoint=collector_endpoint,
-            auto_instrument=True,
+            batch=True,
+            auto_instrument=False,
         )
         LangChainInstrumentor().instrument(tracer_provider=tracer_provider)
         logger.info(

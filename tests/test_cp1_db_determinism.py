@@ -143,9 +143,20 @@ def test_identifier_rank(stack, monkeypatch, json_metadata):
     assert reader.candidates(q, category="absent-category") == []
 
 
-def test_index_recall(stack, json_metadata):
+def test_index_recall(stack, json_metadata, tmp_path):
     dbs, embedder, _ = stack
-    report = run_audit(dbs[0], read_queries(), embedder)
+    report = run_audit(dbs[0], read_queries(), embedder, tmp_path / "audit.json")
     json_metadata.update({k: v for k, v in report.items() if k != "samples"})
     assert report["query_count"] == 50
     assert report["hnsw_recall_at_10"] >= 0.95
+
+
+def test_lexical_only_retrieval(stack):
+    dbs, _, reranker = stack
+    # A lexical-only request must work without loading an embedding model.
+    reader = HybridPGVectorRetriever(dbs[0], object(), reranker, vec_weight=0,
+                                     top_k_initial=2, top_k_final=1)
+    results = reader.retrieve_and_rerank("the OR vector OR retrieval OR database")
+    assert len(results) == 1
+    assert results[0]["lex_rank"] is not None and results[0]["vec_rank"] is None
+    assert len(reader.retrieve_and_rerank("the OR vector OR retrieval OR database", top_k_final=3)) == 3

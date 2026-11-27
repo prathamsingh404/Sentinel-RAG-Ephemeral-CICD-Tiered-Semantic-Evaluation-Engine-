@@ -1,8 +1,4 @@
-"""Tier 2 Nightly Comprehensive Evaluation Sweep (15–30 Minutes).
-
-Executes comprehensive multi-hop Chain-of-Thought (CoT) evaluation across 1,000+ synthetic
-and production-mined test cases from data/golden_dataset_nightly.json.
-"""
+"""Run every row of the versioned nightly stress dataset and serialize its scores."""
 
 import json
 import logging
@@ -10,7 +6,7 @@ import os
 import time
 import pytest
 
-from tests.eval_evaluators import evaluate_rag_case
+from tests.eval_evaluators import assert_offline_refusal, evaluate_rag_case
 
 logger = logging.getLogger(__name__)
 
@@ -20,15 +16,10 @@ NIGHTLY_RESULTS_PATH = os.path.join(os.path.dirname(__file__), "..", "eval_resul
 NIGHTLY_LOG = []
 
 
-def load_nightly_sample(limit: int = 100):
-    if os.path.exists(GOLDEN_NIGHTLY_PATH):
-        with open(GOLDEN_NIGHTLY_PATH, "r", encoding="utf-8") as f:
-            cases = json.load(f)
-            return cases[:limit]
-    return []
-
-
-NIGHTLY_CASES = load_nightly_sample(limit=100)
+with open(GOLDEN_NIGHTLY_PATH, encoding="utf-8") as f:
+    NIGHTLY_CASES = json.load(f)
+if not NIGHTLY_CASES or len({case["id"] for case in NIGHTLY_CASES}) != len(NIGHTLY_CASES):
+    raise ValueError("Nightly evaluation requires a nonempty dataset with unique case IDs")
 
 
 @pytest.mark.parametrize("case", NIGHTLY_CASES, ids=[c["id"] for c in NIGHTLY_CASES])
@@ -40,7 +31,6 @@ def test_tier2_nightly_sweep(case, rag_application):
             "rewrite_count": 0,
             "generation_count": 0,
         },
-        config={"recursion_limit": 20},
     )
     latency_ms = (time.perf_counter() - t0) * 1000.0
 
@@ -48,6 +38,8 @@ def test_tier2_nightly_sweep(case, rag_application):
     assert len(actual_output) > 0
 
     retrieved_chunks = final_state.get("retrieved_chunks", [])
+    if case["category"] != "adversarial_refusal":
+        assert retrieved_chunks, f"No context retrieved for {case['id']}"
     scores = evaluate_rag_case(
         input_query=case["input"],
         actual_output=actual_output,
@@ -59,11 +51,9 @@ def test_tier2_nightly_sweep(case, rag_application):
         "id": case["id"],
         "category": case["category"],
         "latency_ms": latency_ms,
-        "contextual_precision": scores["contextual_precision"],
-        "contextual_recall": scores["contextual_recall"],
-        "faithfulness": scores["faithfulness"],
-        "answer_relevancy": scores["answer_relevancy"],
+        **scores,
     })
+    assert_offline_refusal(case, actual_output)
 
 
 def teardown_module(module):

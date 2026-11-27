@@ -8,9 +8,11 @@ on:
 
 jobs:
   nightly-deep-sweep:
-    name: Full Multi-Hop CoT Evaluation & Baseline Calibration
+    name: Tier-2 Nightly Evaluation
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
+    permissions:
+      contents: read
 
     services:
       pgvector:
@@ -32,16 +34,13 @@ jobs:
       DATABASE_URL: postgresql://sentinel_ci:ephemeral_ci_password@localhost:5432/sentinel_eval_db
       CI_EXACT_KNN: "false" # In nightly, test real-world HNSW index retrieval
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 
     steps:
-      - name: Checkout main branch
-        uses: actions/checkout@v4
-        with:
-          ref: main
+      - name: Checkout the triggering commit
+        uses: actions/checkout@v7
 
       - name: Set up Python 3.11 with Pip Caching
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
           cache: "pip"
@@ -58,10 +57,11 @@ jobs:
         run: pytest tests/test_tier2_nightly.py --tb=short -v
 
       - name: Upload Nightly Evaluation Artifacts
-        uses: actions/upload-artifact@v4
-        if: always()
+        uses: actions/upload-artifact@v7
+        if: success() || (failure() && hashFiles('eval_results_nightly.json') != '')
         with:
           name: nightly-eval-results
           path: eval_results_nightly.json
+          if-no-files-found: error
           retention-days: 30
 

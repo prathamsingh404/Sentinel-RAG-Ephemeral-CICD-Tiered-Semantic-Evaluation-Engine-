@@ -1,4 +1,4 @@
-"""Tier 1 PR Fast Quality Gate (< 3 Minutes).
+"""Tier 1 PR quality gate.
 
 Executes deterministic schema assertions, latency budget checks,
 and RAG Triad semantic metrics across the curated 100-sample Golden Dataset.
@@ -6,15 +6,12 @@ Dumps per-case evaluation scores to eval_results_pr.json for the statistical gat
 """
 
 import json
-import logging
 import os
 import time
 import pytest
 
 from tests.conftest import EVAL_RESULTS_LOG
-from tests.eval_evaluators import evaluate_rag_case
-
-logger = logging.getLogger(__name__)
+from tests.eval_evaluators import assert_offline_refusal, evaluate_rag_case
 
 GOLDEN_PR_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "golden_dataset_pr.json")
 with open(GOLDEN_PR_PATH, "r", encoding="utf-8") as f:
@@ -31,15 +28,10 @@ def test_tier1_rag_triad(case, rag_application):
             "rewrite_count": 0,
             "generation_count": 0,
         },
-        config={"recursion_limit": 15},
     )
     latency_ms = (time.perf_counter() - t0) * 1000.0
 
     # 1. Deterministic Latency Budget & Schema Assertions
-    assert latency_ms <= case["max_latency_ms"], (
-        f"Latency budget breached: {latency_ms:.1f}ms > {case['max_latency_ms']}ms for {case['id']}"
-    )
-
     actual_output = final_state.get("generation", "").strip()
     assert len(actual_output) > 0, f"Generator produced empty output for {case['id']}"
 
@@ -60,21 +52,16 @@ def test_tier1_rag_triad(case, rag_application):
         "id": case["id"],
         "category": case["category"],
         "latency_ms": latency_ms,
-        "contextual_precision": metric_scores["contextual_precision"],
-        "contextual_recall": metric_scores["contextual_recall"],
-        "faithfulness": metric_scores["faithfulness"],
-        "answer_relevancy": metric_scores["answer_relevancy"],
+        **metric_scores,
         "retrieval_grade": final_state.get("retrieval_grade"),
         "grounding_grade": final_state.get("grounding_grade"),
         "rewrite_count": final_state.get("rewrite_count", 0),
         "generation_count": final_state.get("generation_count", 0),
     })
 
+    # Retain measured scores for diagnostics when a behavioral or latency check fails.
+    assert_offline_refusal(case, actual_output)
 
-def teardown_module(module):
-    """Saves serialized evaluation metrics upon module completion."""
-    output_path = os.path.join(os.path.dirname(__file__), "..", "eval_results_pr.json")
-    with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(EVAL_RESULTS_LOG, f, indent=2)
-    logger.info(f"Wrote {len(EVAL_RESULTS_LOG)} evaluation scores to {output_path}")
-
+    assert latency_ms <= case["max_latency_ms"], (
+        f"Latency budget breached: {latency_ms:.1f}ms > {case['max_latency_ms']}ms for {case['id']}"
+    )

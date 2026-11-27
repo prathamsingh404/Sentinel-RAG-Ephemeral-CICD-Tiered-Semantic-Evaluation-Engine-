@@ -10,6 +10,7 @@ class AgentState(TypedDict, total=False):
     # Input and query transforms
     question: str
     rewritten_question: Optional[str]
+    top_k: int
 
     # Retrieval outcomes
     retrieved_chunks: List[str]

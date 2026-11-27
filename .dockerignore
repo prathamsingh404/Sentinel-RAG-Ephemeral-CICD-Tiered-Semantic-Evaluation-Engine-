@@ -6,3 +6,6 @@
 artifacts
 .env
 .env.local
+.deepeval
+eval_results_*.json
+pr_comment_report.md

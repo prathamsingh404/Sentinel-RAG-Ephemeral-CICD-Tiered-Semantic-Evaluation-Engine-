@@ -9,7 +9,6 @@ from typing import List, Dict, Any
 logger = logging.getLogger(__name__)
 
 GOLDEN_PR_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "golden_dataset_pr.json")
-SEEDED_CHUNKS_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "seeded_chunks.json")
 RESULTS_OUTPUT_PATH = os.path.join(os.path.dirname(__file__), "..", "eval_results_pr.json")
 
 # Global log to capture results from all test cases
@@ -27,32 +26,7 @@ def golden_cases() -> List[Dict[str, Any]]:
 def rag_application():
     """Initializes and yields the compiled Sentinel-RAG application."""
     from src.agent.graph import build_sentinel_rag_graph
-    from src.agent.nodes import get_llm_client
-    from src.db.vector_store import InMemoryVectorRetriever, get_embedder, get_retriever
-    from src.reranker.cross_encoder import get_reranker
-
-    embedder = get_embedder()
-    reranker = get_reranker()
-    db_url = os.getenv("DATABASE_URL")
-
-    if db_url and db_url.startswith("postgres"):
-        logger.info("Using the configured PostgreSQL database")
-        retriever = get_retriever(db_url=db_url)
-    else:
-        logger.info("Conftest: initializing InMemoryVectorRetriever with seeded corpus.")
-        retriever = InMemoryVectorRetriever(
-            embedding_client=embedder,
-            reranker=reranker,
-        )
-        if os.path.exists(SEEDED_CHUNKS_PATH):
-            with open(SEEDED_CHUNKS_PATH, "r", encoding="utf-8") as f:
-                chunks = json.load(f)
-            retriever.add_documents(chunks)
-            logger.info(f"Loaded {len(chunks)} pre-seeded chunks into memory.")
-
-    llm = get_llm_client()
-    app = build_sentinel_rag_graph(retriever=retriever, llm_client=llm)
-    return app
+    return build_sentinel_rag_graph()
 
 
 def pytest_sessionfinish(session, exitstatus):

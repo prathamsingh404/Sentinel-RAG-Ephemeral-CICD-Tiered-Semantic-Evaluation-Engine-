@@ -19,20 +19,12 @@ The tables below describe simulated score changes. The baseline generator sample
 
 ---
 
-## 2. In-Depth Scenario Analysis
+## 2. How the scenarios work
 
-### Scenario 1: Retriever Poisoning
-* **Injected Defect:** Chunk size reduced from 512 to 64 tokens with 0 overlap in `config/rag_config.yaml`.
-* **Behavior:** Cross-Encoder reranker could not recover context split across dozens of tiny fragments. Contextual Precision dropped from 0.873 to 0.547 ($p < 0.0001, d = 6.40$).
-* **RCA Outcome:** The gatekeeper correctly identified that `faithfulness` remained high (0.910), isolating the failure solely to the retrieval subsystem.
+| Scenario | Input to the gate | Expected blocking metrics |
+|---|---|---|
+| Lower retrieval scores | Subtract large offsets from precision and recall, a smaller offset from answer relevancy, and perturb faithfulness slightly. | Contextual precision, contextual recall and answer relevancy |
+| Lower faithfulness | Subtract 0.25 to 0.45 from reference faithfulness scores and clip the result. | Faithfulness |
+| Benign variation | Apply a small random perturbation to the four scores. | None |
 
-### Scenario 2: Generator Hallucination Injection
-* **Injected Defect:** Removed grounding instructions from `src/agent/nodes.py`, allowing the model to hallucinate from pretraining weights.
-* **Behavior:** Contextual Precision remained optimal (0.873), but generated answers introduced unsupported claims. Faithfulness collapsed from 0.914 to 0.554 ($p < 0.0001, d = 6.57$).
-* **RCA Outcome:** The gatekeeper correctly diagnosed a Generator Grounding failure without falsely blaming the retriever.
-
-### Scenario 3: Benign Refactoring & Temperature Noise
-* **Injected Defect:** Python variable renaming with minor stochastic judge noise ($\pm 0.015$).
-* **Behavior:** Metrics fluctuated by an imperceptible $-0.001$. Welch's $t$-test yielded $p \approx 0.4443$ and Cohen's $d = 0.02$.
-* **RCA Outcome:** The gatekeeper recognized the change as statistical noise below the $d \ge 0.20$ floor, avoiding false-positive build failures.
-
+The script uses a fixed seed and calls the same comparison function as the PR gate. The table in section 1 records a historical draw. Testing the effect of real chunking or prompt changes requires new retrieval and generation runs against a measured baseline.

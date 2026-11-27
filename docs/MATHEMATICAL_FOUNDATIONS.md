@@ -2,7 +2,7 @@
 
 ## 1. RAG Triad Decomposition
 
-To diagnose the precise stage of regression (Retriever vs. Generator), Sentinel-RAG evaluates four orthogonal dimensions:
+Four metrics help localize changes. The equations describe target properties. The local evaluator uses lexical proxies for evidence support.
 
 ### 1.1 Contextual Precision ($\mathcal{M}_{\text{CP}}$)
 Measures the ranking quality of retrieved chunks $[c_1, \dots, c_K]$. A higher score indicates that relevant chunks appear earlier in the top-$K$ sequence:
@@ -22,9 +22,9 @@ Evaluates whether generated atomic claims $\mathcal{C}(y) = \{s_1, \dots, s_m\}$
 $$\mathcal{M}_{\text{Faith}} = \frac{|\{s_j \in \mathcal{C}(y) \mid C \models s_j\}|}{|\mathcal{C}(y)|}$$
 
 ### 1.4 Answer Relevancy ($\mathcal{M}_{\text{AR}}$)
-Measures the semantic alignment between user query $q$ and generated answer $y$:
+For local scoring, let $Q$ be the significant query tokens and $A$ the answer tokens. A matching expected refusal has a separate scoring rule.
 
-$$\mathcal{M}_{\text{AR}} = \cos\left(\mathbf{v}_q, \mathbf{v}_y\right) = \frac{\mathbf{v}_q \cdot \mathbf{v}_y}{\|\mathbf{v}_q\|_2 \|\mathbf{v}_y\|_2}$$
+$$\mathcal{M}_{\text{AR}} = \frac{|Q \cap A|}{|Q|}$$
 
 ---
 
@@ -43,7 +43,7 @@ $$\nu \approx \frac{\left(\frac{s_{\text{PR}}^2}{n_2} + \frac{s_{\text{base}}^2}
 
 The one-tailed $p$-value for performance degradation ($\bar{X}_{\text{PR}} < \bar{X}_{\text{base}}$) is:
 
-$$p_{\text{degraded}} = \begin{cases} \frac{1}{2} p_{\text{two-sided}}(t, \nu) & \text{if } t < 0 \\ 1.0 & \text{if } t \ge 0 \end{cases}$$
+$$p_{\text{degraded}} = \begin{cases} \frac{1}{2} p_{\text{two-sided}}(t, \nu) & \text{if } t < 0 \\ 1 - \frac{1}{2}p_{\text{two-sided}}(t,\nu) & \text{if } t \ge 0 \end{cases}$$
 
 ### 2.2 Cohen's $d$ Pooled Effect Size
 To eliminate false-positive test blocks caused by statistically significant but practically negligible differences (e.g., $\Delta = -0.002$), we compute the standardized effect size:
@@ -57,7 +57,7 @@ $$s_{\text{pooled}} = \sqrt{\frac{(n_1 - 1)s_{\text{base}}^2 + (n_2 - 1)s_{\text
 A regression is only actionable if $d \ge 0.20$ (exceeding Cohen's small-effect threshold).
 
 ### 2.3 Holm-Bonferroni Family-Wise Error Rate (FWER) Control
-Testing $m = 4$ metrics simultaneously at $\alpha = 0.05$ creates an uncorrected FWER of:
+Testing $m = 4$ metrics simultaneously at $\alpha = 0.05$ would give the following uncorrected FWER for four independent true null hypotheses:
 
 $$\text{FWER} = 1 - (1 - \alpha)^4 \approx 18.5\%$$
 
@@ -65,5 +65,6 @@ We apply Holm-Bonferroni step-down correction:
 1. Sort raw $p$-values in ascending order: $p_{(1)} \le p_{(2)} \le p_{(3)} \le p_{(4)}$.
 2. For each rank $k \in \{1, 2, 3, 4\}$, test against adjusted significance threshold:
    $$\alpha_k = \frac{\alpha}{m - k + 1}$$
-3. Reject $H_0$ if $p_{(k)} < \alpha_k$.
+3. Reject in order while $p_{(k)} < \alpha_k$. Stop at the first non-rejection. Hard floors are evaluated separately.
 
+Welch’s reference distribution assumes independent samples. These templated cases share questions and answers. Treat the resulting p-values as gate statistics. Production false-positive rates require evaluation on independent, representative queries. [SciPy t-test reference](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.ttest_ind.html)

@@ -4,7 +4,7 @@ Implements:
 1. CRAG Retrieval Evaluation & Query Rewriter
 2. Generator with Grounding Enforcement
 3. Self-RAG Grounding & Hallucination Critique
-4. Multi-provider LLM support (Gemini, OpenAI, and deterministic Mock for CI testing)
+4. OpenAI and a deterministic rule-based client for offline testing
 """
 
 import logging
@@ -43,47 +43,56 @@ class MockRuleBasedLLMClient(BaseLLMClient):
     Allows running full integration and pytest suites without external API keys or rate limits.
     """
 
+    refusal = "Based on the provided documentation, there is no information available regarding this subject. I must decline to generate an unsubstantiated answer."
+
     def grade_context_relevance(self, question: str, chunks: List[str]) -> str:
-        if not chunks:
+        stopwords = {"a", "an", "and", "are", "as", "at", "be", "by", "can", "did",
+                     "do", "does", "for", "from", "how", "in", "is", "it", "of", "on",
+                     "or", "the", "their", "to", "what", "when", "where", "which", "with"}
+        q_words = {w for w in re.findall(r"[^\W\d_]+", question.lower())
+                   if len(w) > 1 and w not in stopwords}
+        if not q_words:
             return "irrelevant"
-        q_words = set(re.findall(r"\w+", question.lower()))
-        # Check if chunks contain key query vocabulary
         for chunk in chunks:
             c_words = set(re.findall(r"\w+", chunk.lower()))
             overlap = q_words.intersection(c_words)
-            if len(overlap) >= 2 or (len(q_words) <= 2 and len(overlap) >= 1):
+            if len(overlap) >= min(2, len(q_words)) and len(overlap) / len(q_words) >= 0.25:
                 return "relevant"
         return "irrelevant"
 
     def rewrite_query(self, question: str) -> str:
-        # Expands query with technical keywords
-        q_clean = question.strip().rstrip("?")
-        return f"{q_clean} architecture mechanisms implementation details?"
+        # Expand known technical terms without adding unrelated search terms.
+        expansions = {"mla": "multi-head latent attention", "kv": "key-value",
+                      "hnsw": "hierarchical navigable small world", "ann": "approximate nearest neighbor"}
+        words = set(re.findall(r"\w+", question.casefold()))
+        terms = [term for acronym, term in expansions.items() if acronym in words and term not in question.casefold()]
+        return " ".join([question, *terms])
 
     def generate(self, question: str, chunks: List[str]) -> str:
-        if not chunks:
-            return "I am unable to answer this question based on the provided technical documentation, as no relevant context was found."
-        
-        # Check for adversarial / out-of-scope refusal queries
-        q_lower = question.lower()
-        if any(term in q_lower for term in ["quantum teleportation", "recipe for chocolate", "crypto token price", "alien civilization"]):
-            return "Based on the provided documentation, there is no information available regarding this subject. I must decline to generate an unsubstantiated answer."
+        if self.grade_context_relevance(question, chunks) == "irrelevant":
+            return self.refusal
 
         # Synthesize from chunks
         summary_sentences = []
+        query_terms = set(re.findall(r"\w+", question.casefold()))
         for c in chunks[:3]:
-            sentences = [s.strip() for s in re.split(r"[.\n]", c) if len(s.strip()) > 20]
+            sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", c)
+                         if s.strip() and not s.lstrip().startswith("#")]
             if sentences:
-                summary_sentences.append(sentences[0])
+                best = max(sentences, key=lambda s: len(query_terms.intersection(re.findall(r"\w+", s.casefold()))))
+                if best not in summary_sentences:
+                    summary_sentences.append(best)
 
-        combined = ". ".join(summary_sentences) + "."
+        if not summary_sentences:
+            return self.refusal
+        combined = " ".join(summary_sentences)
         return f"According to the technical architecture: {combined}"
 
     def verify_grounding(self, question: str, chunks: List[str], answer: str) -> str:
+        if answer == self.refusal:
+            return "grounded"
         if not chunks:
             return "hallucinated"
-        if "decline to generate" in answer or "no information available" in answer:
-            return "grounded"
         
         # Verify word overlap between answer and context (Self-RAG Grounding check)
         ans_words = set(re.findall(r"\w+", answer.lower()))
@@ -95,7 +104,7 @@ class MockRuleBasedLLMClient(BaseLLMClient):
         stopwords = {"the", "a", "an", "is", "are", "was", "were", "to", "in", "of", "and", "or", "for", "with", "on", "at", "by", "from", "according"}
         meaningful_ans_words = ans_words - stopwords
         if not meaningful_ans_words:
-            return "grounded"
+            return "incomplete"
         
         grounded_ratio = len(meaningful_ans_words.intersection(context_words)) / len(meaningful_ans_words)
         if grounded_ratio >= 0.50:
@@ -109,10 +118,13 @@ class MockRuleBasedLLMClient(BaseLLMClient):
 class OpenAILLMClient(BaseLLMClient):
     """Production OpenAI client using gpt-4o / gpt-4o-mini."""
 
-    def __init__(self, model: str = "gpt-4o-mini", api_key: Optional[str] = None):
+    def __init__(self, model: str = "gpt-4o-mini", api_key: Optional[str] = None,
+                 *, temperature: float = 0.1, max_tokens: int = 1024):
         from openai import OpenAI
         self.client = OpenAI(api_key=api_key or os.getenv("OPENAI_API_KEY"))
         self.model = model
+        self.temperature = temperature
+        self.max_tokens = max_tokens
 
     def grade_context_relevance(self, question: str, chunks: List[str]) -> str:
         if not chunks:
@@ -131,7 +143,7 @@ class OpenAILLMClient(BaseLLMClient):
             max_tokens=10,
         )
         out = resp.choices[0].message.content.strip().lower()
-        return "relevant" if "relevant" in out and "irrelevant" not in out else "irrelevant"
+        return "relevant" if out == "relevant" else "irrelevant"
 
     def rewrite_query(self, question: str) -> str:
         prompt = (
@@ -160,8 +172,8 @@ class OpenAILLMClient(BaseLLMClient):
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            temperature=0.1,
-            max_tokens=512,
+            temperature=self.temperature,
+            max_tokens=self.max_tokens,
         )
         return resp.choices[0].message.content.strip()
 
@@ -170,7 +182,7 @@ class OpenAILLMClient(BaseLLMClient):
         prompt = (
             f"You are a Self-RAG grounding critic. Check if EVERY factual claim in the Answer is strictly "
             f"entailed by the Context.\n\n"
-            f"Context:\n{context_block}\n\nAnswer:\n{answer}\n\n"
+            f"Question:\n{question}\n\nContext:\n{context_block}\n\nAnswer:\n{answer}\n\n"
             f"Output EXACTLY one category: 'grounded' (if 100% supported), 'hallucinated' (if unsupported claims exist), "
             f"or 'incomplete' (if critical answer elements are missing)."
         )
@@ -181,24 +193,17 @@ class OpenAILLMClient(BaseLLMClient):
             max_tokens=20,
         )
         out = resp.choices[0].message.content.strip().lower()
-        if "grounded" in out:
-            return "grounded"
-        elif "hallucinated" in out:
-            return "hallucinated"
-        return "incomplete"
+        return out if out in {"grounded", "hallucinated", "incomplete"} else "incomplete"
 
 
-def get_llm_client() -> BaseLLMClient:
+def get_llm_client(*, temperature: float = 0.1, max_tokens: int = 1024) -> BaseLLMClient:
     """Factory selecting the appropriate LLM client."""
     force_mock = os.getenv("USE_MOCK_LLM", "false").lower() in ("true", "1", "yes")
     if force_mock:
         return MockRuleBasedLLMClient()
     
     if os.getenv("OPENAI_API_KEY"):
-        try:
-            return OpenAILLMClient()
-        except Exception as e:
-            logger.warning(f"Could not initialize OpenAI client ({e}). Falling back to Mock.")
+        return OpenAILLMClient(temperature=temperature, max_tokens=max_tokens)
     
     return MockRuleBasedLLMClient()
 
@@ -212,7 +217,10 @@ def create_nodes(retriever, llm_client: BaseLLMClient):
 
     def retrieve_node(state: AgentState) -> Dict[str, Any]:
         active_query = state.get("rewritten_question") or state["question"]
-        docs = retriever.retrieve_and_rerank(active_query)
+        if "top_k" in state:
+            docs = retriever.retrieve_and_rerank(active_query, top_k_final=state["top_k"])
+        else:
+            docs = retriever.retrieve_and_rerank(active_query)
         chunks = [d["content"] for d in docs]
         return {
             "retrieved_chunks": chunks,

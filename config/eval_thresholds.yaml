@@ -10,33 +10,17 @@ statistical_gate:
 metrics:
   contextual_precision:
     display_name: "Contextual Precision"
-    weight: 0.25
     hard_floor: 0.70
     component: "retriever"
   contextual_recall:
     display_name: "Contextual Recall"
-    weight: 0.25
     hard_floor: 0.70
     component: "retriever"
   faithfulness:
     display_name: "Faithfulness / Groundedness"
-    weight: 0.30
     hard_floor: 0.75
     component: "generator"
   answer_relevancy:
     display_name: "Answer Relevancy"
-    weight: 0.20
     hard_floor: 0.75
     component: "generator"
-
-latency_budget:
-  p50_target_ms: 1800
-  p95_target_ms: 4000
-  p99_ceiling_ms: 6000
-
-judge:
-  tier1_model: "gpt-4o-mini"
-  tier2_model: "gemini-1.5-pro"
-  temperature: 0.0
-  seed: 42
-

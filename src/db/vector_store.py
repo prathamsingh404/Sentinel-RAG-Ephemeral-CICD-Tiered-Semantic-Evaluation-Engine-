@@ -6,15 +6,16 @@ Supports:
 2. InMemoryVectorRetriever: in-memory cosine retriever for rapid unit testing without external DB.
 """
 
+import json
 import logging
 import os
-from pathlib import Path
 from typing import List, Dict, Any, Optional
 import numpy as np
-import yaml
 
 from src.sentinel_rag.db.retriever import HybridPGVectorRetriever, SentenceTransformerEmbedder, MODEL
+from src.sentinel_rag.reranker.cross_encoder import CrossEncoderReranker
 from src.reranker.cross_encoder import BaseReranker, get_reranker
+from src.config import RESOURCE_ROOT, load_rag_config
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,7 @@ class BaseEmbeddingClient:
 class FastDeterministicEmbedder(BaseEmbeddingClient):
     """Deterministic hash-based pseudo-embedder for CI tests and fast offline runs.
 
-    Generates stable, reproducible 384-dimensional unit vectors using Murmur3 / SHA256 hashes.
+    Maps tokens to reproducible vector coordinates for offline fixtures.
     """
 
     def __init__(self, dim: int = 384):
@@ -43,7 +44,7 @@ class FastDeterministicEmbedder(BaseEmbeddingClient):
         tokens = text.lower().split()
         vec = np.zeros(self.dim, dtype=np.float32)
         if not tokens:
-            return (vec / np.linalg.norm(vec + 1e-9)).tolist()
+            return vec.tolist()
 
         for i, token in enumerate(tokens):
             h = int(hashlib.md5(token.encode("utf-8")).hexdigest()[:8], 16)
@@ -81,41 +82,54 @@ class InMemoryVectorRetriever:
         self,
         embedding_client: Optional[BaseEmbeddingClient] = None,
         reranker: Optional[BaseReranker] = None,
+        *,
+        top_k_initial: int = 20,
+        top_k_final: int = 5,
     ):
         self.embedder = embedding_client or get_embedder()
         self.reranker = reranker or get_reranker()
         self.chunks: List[Dict[str, Any]] = []
+        if not 1 <= top_k_final <= top_k_initial:
+            raise ValueError("Expected 1 <= top_k_final <= top_k_initial")
+        self.top_k_initial = top_k_initial
+        self.top_k_final = top_k_final
 
     def add_documents(self, documents: List[Dict[str, Any]]):
         """Documents format: [{'chunk_id': str, 'doc_id': str, 'content': str}]"""
         texts = [d["content"] for d in documents]
         vectors = self.embedder.embed_documents(texts)
-        for doc, vec in zip(documents, vectors):
-            self.chunks.append({
+        chunks = []
+        for doc, vec in zip(documents, vectors, strict=True):
+            chunks.append({
                 "chunk_id": doc["chunk_id"],
                 "doc_id": doc["doc_id"],
                 "content": doc["content"],
                 "embedding": np.array(vec, dtype=np.float32),
             })
+        self.chunks.extend(chunks)
 
     def retrieve_and_rerank(
         self,
         query: str,
-        top_k_initial: int = 20,
-        top_k_final: int = 5,
+        top_k_initial: Optional[int] = None,
+        top_k_final: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
+        if top_k_final is None:
+            top_k_final = self.top_k_final
+        if top_k_initial is None:
+            top_k_initial = max(self.top_k_initial, top_k_final)
+        if not 1 <= top_k_final <= top_k_initial:
+            raise ValueError("Expected 1 <= top_k_final <= top_k_initial")
         if not self.chunks:
             return []
 
         query_vec = np.array(self.embedder.embed_query(query), dtype=np.float32)
         q_norm = np.linalg.norm(query_vec)
-        if q_norm > 0:
-            query_vec = query_vec / q_norm
-
         scored = []
         for c in self.chunks:
             c_norm = np.linalg.norm(c["embedding"])
-            cosine_sim = float(np.dot(query_vec, c["embedding"]) / (q_norm * c_norm + 1e-9))
+            norm_product = q_norm * c_norm
+            cosine_sim = float(np.dot(query_vec, c["embedding"]) / norm_product) if norm_product else 0.0
             cosine_dist = 1.0 - cosine_sim
             scored.append({
                 "chunk_id": c["chunk_id"],
@@ -131,10 +145,10 @@ class InMemoryVectorRetriever:
         # Second-stage rerank
         pairs = [[query, c["content"]] for c in candidates]
         scores = self.reranker.predict(pairs)
-        for idx, score in enumerate(scores):
-            candidates[idx]["rerank_score"] = float(score)
+        for candidate, score in zip(candidates, scores, strict=True):
+            candidate["rerank_score"] = float(score)
 
-        candidates.sort(key=lambda x: (x["rerank_score"], x["chunk_id"]), reverse=True)
+        candidates.sort(key=lambda x: (-x["rerank_score"], x["cosine_dist"], x["chunk_id"]))
         return candidates[:top_k_final]
 
 
@@ -145,17 +159,34 @@ def get_retriever(
 ):
     """Factory returning configured retriever instance."""
     url = db_url or os.getenv("DATABASE_URL")
-    if url and url.startswith("postgres"):
-        config_path = Path(__file__).resolve().parents[2] / "config/rag_config.yaml"
-        config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-        retrieval = config["retrieval"]
+    config = load_rag_config()
+    retrieval = config["retrieval"]
+    candidate_count = retrieval["top_k_initial"]
+    result_count = retrieval["top_k_final"]
+    if url and not url.startswith(("postgresql://", "postgres://")):
+        raise ValueError("DATABASE_URL must be a PostgreSQL connection URL")
+    if embedding_client is None:
+        embedding_client = (SentenceTransformerEmbedder(retrieval["embedding_model"]) if url
+                            else get_embedder(retrieval["embedding_model"]))
+    if reranker is None:
+        reranker = get_reranker(config["reranker"]["model"])
+    # Prepare model weights during application startup, before timing individual queries.
+    if isinstance(embedding_client, SentenceTransformerEmbedder) and (not url or retrieval["vec_weight"]):
+        _ = embedding_client.model
+    if isinstance(reranker, CrossEncoderReranker):
+        _ = reranker.model
+    if url:
         return HybridPGVectorRetriever(
-            url, embedding_client or SentenceTransformerEmbedder(retrieval["embedding_model"]),
-            reranker or get_reranker(config["reranker"]["model"]),
+            url, embedding_client, reranker,
             vec_weight=retrieval["vec_weight"], lex_weight=retrieval["lex_weight"],
+            top_k_initial=candidate_count, top_k_final=result_count,
         )
-    return InMemoryVectorRetriever(
-        embedding_client=embedding_client,
-        reranker=reranker,
+    retriever = InMemoryVectorRetriever(
+        embedding_client=embedding_client, reranker=reranker,
+        top_k_initial=candidate_count, top_k_final=result_count,
     )
+    snapshot = RESOURCE_ROOT / "data/seeded_chunks.json"
+    with snapshot.open(encoding="utf-8") as stream:
+        retriever.add_documents(json.load(stream))
+    return retriever
 

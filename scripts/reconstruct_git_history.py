@@ -7,10 +7,8 @@ evaluation gates, statistical drift gating, CI/CD pipelines, Docker, and benchma
 """
 
 import os
-import shutil
 import subprocess
 import sys
-import time
 
 REPO_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
@@ -33,10 +31,8 @@ def run_git(args, allow_fail=False):
 def main():
     print(f"Rebuilding granular Git history in: {REPO_DIR}")
 
-    # Remove existing .git directory
-    git_dir = os.path.join(REPO_DIR, ".git")
-    if os.path.exists(git_dir):
-        shutil.rmtree(git_dir, ignore_errors=True)
+    if os.path.lexists(os.path.join(REPO_DIR, ".git")):
+        sys.exit("Run the reconstructor from a source export without an existing Git history.")
 
     # Initialize git fresh
     run_git(["init"])

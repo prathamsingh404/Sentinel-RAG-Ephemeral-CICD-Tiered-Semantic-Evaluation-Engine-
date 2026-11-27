@@ -3,7 +3,7 @@
 Generates:
 1. data/golden_dataset_pr.json (100 curated critical cases: 40% single-hop, 40% multi-hop, 20% adversarial)
 2. data/golden_dataset_nightly.json (1,000 comprehensive synthetic stress cases)
-3. data/baseline_metrics_main.json (rolling baseline metrics from main branch)
+3. data/baseline_metrics_main.json (synthetic reference scores)
 """
 
 import json
@@ -180,7 +180,7 @@ def generate_pr_golden_dataset():
 
 
 def generate_baseline_metrics(cases):
-    """Generates rolling baseline metrics for the main branch."""
+    """Draw synthetic reference scores for the statistical gate demonstration."""
     baseline = []
     for c in cases:
         cat = c["category"]

@@ -2,7 +2,7 @@
 
 ## 1. System Overview
 
-Project Sentinel-RAG replaces brittle, linear retrieve-and-generate chains with an autonomous, self-correcting cyclic state machine compiled in `LangGraph`. It operates alongside an ephemeral GitOps testing cascade that validates every code, prompt, and indexing change before deployment.
+Project Sentinel-RAG replaces brittle, linear retrieve-and-generate chains with an autonomous, self-correcting cyclic state machine compiled in `LangGraph`. It operates alongside an ephemeral GitOps testing cascade that runs evaluation checks for pull requests matching configured paths.
 
 ```mermaid
 flowchart TD
@@ -71,14 +71,13 @@ stateDiagram-v2
 
 ## 3. Two-Stage Retrieval & Exact-KNN Determinism
 
-1. **Stage 1 (Vector Search):** Initial candidate filtering fetches `top_k_initial = 20` candidates via cosine distance `<=>`.
-2. **Stage 2 (Cross-Encoder Reranking):** Cross-encoder (`ms-marco-MiniLM-L-6-v2`) performs joint token-level self-attention over `(query, chunk)` pairs, outputting calibrated probabilities bounded in $[0, 1]$ via sigmoid activation.
+1. **Stage 1 (Vector Search):** The PostgreSQL retriever runs dense cosine and English full-text searches. Weighted reciprocal-rank fusion selects up to 20 candidates.
+2. **Stage 2 (Cross-Encoder Reranking):** Cross-encoder (`ms-marco-MiniLM-L-6-v2`) performs joint token-level self-attention over `(query, chunk)` pairs, producing sigmoid ranking scores in $[0, 1]$. Calibration would require labeled relevance data.
 3. **Exact-KNN CI Determinism:**
    During test suite runs, PostgreSQL session variables are forced:
    ```sql
    SET LOCAL enable_indexscan = off;
    SET LOCAL enable_bitmapscan = off;
-   SET LOCAL enable_indexonlyscan = off;
+   SET LOCAL enable_seqscan = on;
    ```
-   Ties are broken deterministically by appending `chunk_id ASC` to the ordering clause, ensuring identical query executions produce identical float results across runners.
-
+   Ties are broken deterministically by appending `chunk_id ASC` to the ordering clause, giving tied distances a stable secondary order. The checkpoint measured repeatability on two native clusters.

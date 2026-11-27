@@ -1,6 +1,6 @@
 """Statistical Drift Gatekeeper and Automated Root-Cause Analysis (RCA) Engine.
 
-Evaluates candidate PR metric distributions against rolling baseline distributions from main
+Evaluates candidate PR metric distributions against the configured reference distribution
 using Welch's two-sample t-test, Holm-Bonferroni multiple testing adjustment, and Cohen's d effect size.
 Generates diagnostic Markdown report (pr_comment_report.md) and blocks merges on verified regressions.
 """
@@ -36,181 +36,141 @@ def load_config() -> Dict[str, Any]:
 
 
 def compute_cohens_d(base: np.ndarray, pr: np.ndarray) -> float:
-    """Computes Cohen's d effect size for two independent samples:
-    d = (mu_base - mu_pr) / s_pooled
-    Positive d indicates degradation in candidate PR relative to baseline.
-    """
+    """Positive values indicate a drop. Use the limiting effect for constant samples."""
     n1, n2 = len(base), len(pr)
-    if n1 < 2 or n2 < 2:
-        return 0.0
-    s1, s2 = np.var(base, ddof=1), np.var(pr, ddof=1)
-    pooled_std = np.sqrt(((n1 - 1) * s1 + (n2 - 1) * s2) / (n1 + n2 - 2))
-    if pooled_std == 0 or np.isnan(pooled_std):
-        return 0.0
-    return float((np.mean(base) - np.mean(pr)) / pooled_std)
+    if min(n1, n2) < 2:
+        raise ValueError("At least two scores per distribution are required")
+    if np.ptp(base) == 0 and np.ptp(pr) == 0:
+        return float(np.sign(base[0] - pr[0]) * np.inf) if base[0] != pr[0] else 0.0
+    pooled_var = ((n1 - 1) * np.var(base, ddof=1) + (n2 - 1) * np.var(pr, ddof=1)) / (n1 + n2 - 2)
+    return float((np.mean(base) - np.mean(pr)) / np.sqrt(pooled_var))
 
 
 def holm_bonferroni_correction(p_values: List[float], alpha: float = 0.05) -> List[Tuple[float, bool]]:
-    """Applies Holm-Bonferroni step-down correction for multiple hypothesis testing."""
-    m = len(p_values)
-    indexed_p = sorted(enumerate(p_values), key=lambda x: x[1])
-    results = [None] * m
-
-    for rank, (original_idx, p_val) in enumerate(indexed_p):
-        adjusted_alpha = alpha / (m - rank)
-        is_significant = p_val < adjusted_alpha
-        results[original_idx] = (p_val, is_significant)
-
+    """Return monotone Holm-adjusted p-values and decisions in the original order."""
+    results = [(1.0, False)] * len(p_values)
+    adjusted = 0.0
+    for rank, (index, p_value) in enumerate(sorted(enumerate(p_values), key=lambda item: item[1])):
+        adjusted = max(adjusted, min(1.0, (len(p_values) - rank) * p_value))
+        results[index] = adjusted, adjusted < alpha
     return results
 
 
-def evaluate_quality_gate():
-    cfg = load_config()
-    stat_cfg = cfg.get("statistical_gate", {})
-    alpha = float(stat_cfg.get("alpha", 0.05))
-    cohens_d_floor = float(stat_cfg.get("cohens_d_floor", 0.20))
-    absolute_hard_floor = float(stat_cfg.get("absolute_hard_floor", 0.72))
-    metric_configs = cfg.get("metrics", {})
+def validate_scores(rows, label):
+    if not isinstance(rows, list) or len(rows) < 2:
+        raise ValueError(f"{label} requires at least two case results")
+    case_ids = set()
+    evaluators = set()
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"].strip():
+            raise ValueError(f"{label} contains a missing case ID")
+        case_id = row["id"]
+        if case_id in case_ids:
+            raise ValueError(f"{label} contains duplicate case ID {case_id}")
+        case_ids.add(case_id)
+        evaluator = row.get("evaluator")
+        if evaluator is not None and (not isinstance(evaluator, str) or not evaluator.strip()):
+            raise ValueError(f"{label} case {case_id} has an invalid evaluator")
+        evaluators.add(evaluator)
+        for metric in METRICS:
+            score = row.get(metric)
+            if type(score) not in (int, float) or not 0 <= score <= 1:
+                raise ValueError(f"{label} case {case_id} requires a finite {metric} score in [0, 1]")
+    if len(evaluators) != 1:
+        raise ValueError(f"{label} mixes evaluator backends or omits provenance for some cases")
+    return case_ids, evaluators.pop()
 
-    if not os.path.exists(BASELINE_PATH):
-        logger.error(f"Baseline file missing: {BASELINE_PATH}")
-        sys.exit(1)
-    if not os.path.exists(PR_RESULTS_PATH):
-        logger.error(f"PR evaluation results missing: {PR_RESULTS_PATH}")
-        sys.exit(1)
 
-    with open(BASELINE_PATH, "r", encoding="utf-8") as f:
-        baseline_data = json.load(f)
-    with open(PR_RESULTS_PATH, "r", encoding="utf-8") as f:
-        pr_data = json.load(f)
+def compare_scores(baseline_data, pr_data, cfg):
+    baseline_ids, baseline_evaluator = validate_scores(baseline_data, "Baseline")
+    pr_ids, candidate_evaluator = validate_scores(pr_data, "Candidate")
+    if baseline_evaluator and candidate_evaluator != baseline_evaluator:
+        raise ValueError("Candidate evaluator differs from the baseline evaluator")
+    if baseline_ids != pr_ids:
+        raise ValueError(f"Candidate case IDs differ from baseline ({len(baseline_ids - pr_ids)} missing, "
+                         f"{len(pr_ids - baseline_ids)} unexpected)")
 
-    logger.info(f"Loaded {len(baseline_data)} baseline rows and {len(pr_data)} PR rows.")
-
-    metric_evals = []
-    raw_p_values = []
-
+    stat_cfg = cfg["statistical_gate"]
+    alpha = float(stat_cfg["alpha"])
+    effect_floor = float(stat_cfg["cohens_d_floor"])
+    if not 0 < alpha < 1 or not (np.isfinite(effect_floor) and effect_floor >= 0):
+        raise ValueError("Invalid alpha or Cohen's d threshold in statistical_gate")
+    comparisons = []
     for metric in METRICS:
-        base_scores = np.array([float(r[metric]) for r in baseline_data if metric in r], dtype=np.float64)
-        pr_scores = np.array([float(r[metric]) for r in pr_data if metric in r], dtype=np.float64)
-
-        mean_base = float(np.mean(base_scores))
-        mean_pr = float(np.mean(pr_scores))
-        delta = mean_pr - mean_base
-
-        # Add small epsilon jitter if variance is identical to avoid division by zero / precision warnings
-        if np.isclose(np.var(pr_scores), 0.0, atol=1e-9) and np.isclose(np.var(base_scores), 0.0, atol=1e-9):
-            if np.isclose(mean_pr, mean_base, atol=1e-5):
-                t_stat, p_val_two_sided = 0.0, 1.0
-            else:
-                t_stat = -10.0 if mean_pr < mean_base else 10.0
-                p_val_two_sided = 0.0001
+        base = np.asarray([row[metric] for row in baseline_data], dtype=float)
+        pr = np.asarray([row[metric] for row in pr_data], dtype=float)
+        hard_floor = float(cfg["metrics"][metric].get("hard_floor", stat_cfg["absolute_hard_floor"]))
+        if not 0 <= hard_floor <= 1:
+            raise ValueError(f"Invalid hard floor for {metric}")
+        # Welch's statistic has a zero denominator for two constant samples.
+        if np.ptp(base) == 0 and np.ptp(pr) == 0:
+            p_value = 0.0 if pr[0] < base[0] else 1.0
         else:
-            # Welch's two-sample t-test (unequal variance)
-            t_stat, p_val_two_sided = stats.ttest_ind(pr_scores, base_scores, equal_var=False)
-
-        # One-tailed p-value for degradation (mean_pr < mean_base)
-        p_val_degraded = (p_val_two_sided / 2.0) if t_stat < 0 else 1.0
-        raw_p_values.append(p_val_degraded)
-
-        cohens_d = compute_cohens_d(base_scores, pr_scores)
-        metric_floor = float(metric_configs.get(metric, {}).get("hard_floor", absolute_hard_floor))
-
-        metric_evals.append({
-            "metric": metric,
-            "display_name": metric_configs.get(metric, {}).get("display_name", metric),
-            "component": metric_configs.get(metric, {}).get("component", "system"),
-            "mean_base": mean_base,
-            "mean_pr": mean_pr,
-            "delta": delta,
-            "t_stat": t_stat,
-            "p_val_degraded": p_val_degraded,
-            "cohens_d": cohens_d,
-            "hard_floor": metric_floor,
+            p_value = float(stats.ttest_ind(pr, base, equal_var=False, alternative="less").pvalue)
+        comparisons.append({
+            "metric": metric, "mean_base": float(base.mean()), "mean_pr": float(pr.mean()),
+            "p_value": p_value, "cohens_d": compute_cohens_d(base, pr), "hard_floor": hard_floor,
         })
 
-    # Multiple testing correction
-    holm_results = holm_bonferroni_correction(raw_p_values, alpha=alpha)
+    corrected = holm_bonferroni_correction([item["p_value"] for item in comparisons], alpha)
+    for item, (adjusted, significant) in zip(comparisons, corrected):
+        item["adjusted_p"] = adjusted
+        reasons = []
+        if significant and item["mean_pr"] < item["mean_base"] and item["cohens_d"] >= effect_floor:
+            reasons.append("drift")
+        if item["mean_pr"] < item["hard_floor"]:
+            reasons.append("below floor")
+        item["reasons"] = reasons
+    return comparisons
 
-    blocking_failures = []
-    report_rows = []
 
-    for eval_item, (p_val, is_holm_significant) in zip(metric_evals, holm_results):
-        metric = eval_item["metric"]
-        mean_base = eval_item["mean_base"]
-        mean_pr = eval_item["mean_pr"]
-        delta = eval_item["delta"]
-        cohens_d = eval_item["cohens_d"]
-        hard_floor = eval_item["hard_floor"]
+def evaluate_quality_gate():
+    try:
+        cfg = load_config()
+        with open(BASELINE_PATH, encoding="utf-8") as f:
+            baseline = json.load(f)
+        with open(PR_RESULTS_PATH, encoding="utf-8") as f:
+            candidate = json.load(f)
+        results = compare_scores(baseline, candidate, cfg)
+    except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError) as exc:
+        logger.error("Cannot evaluate quality gate: %s", exc)
+        with open(REPORT_OUTPUT_PATH, "w", encoding="utf-8") as f:
+            f.write("## Sentinel-RAG quality gate blocked\n\nInvalid or missing evaluation inputs. See the gate log.\n")
+        sys.exit(1)
 
-        # Dual gatekeeper condition
-        stat_rejection = (mean_pr < mean_base) and (eval_item["p_val_degraded"] < alpha) and (cohens_d >= cohens_d_floor)
-        catastrophic_rejection = mean_pr < hard_floor
-        is_regressed = stat_rejection or catastrophic_rejection
-
-        status_badge = "❌ **FAIL**" if is_regressed else "✅ **PASS**"
-        if is_regressed:
-            blocking_failures.append(metric)
-
-        report_rows.append(
-            f"| `{metric}` | {mean_base:.3f} | {mean_pr:.3f} | {delta:+.3f} | {eval_item['p_val_degraded']:.4f} | {cohens_d:.2f} | {status_badge} |"
-        )
-
-    # Granular Root-Cause Analysis (RCA) Synthesis
-    rca_notes = []
-    if "contextual_precision" in blocking_failures or "contextual_recall" in blocking_failures:
-        rca_notes.append(
-            "- > [!WARNING]\n"
-            "  > **Retriever / Reranker Degradation Detected:** Ground-truth evidence coverage fell significantly.\n"
-            "  > *Diagnosed Root Causes:* Inspect recent alterations in `config/rag_config.yaml` (`chunk_size`, `chunk_overlap`), "
-            "embedding model representations, or `ms-marco-MiniLM-L-6-v2` reranker thresholds."
-        )
-    if "faithfulness" in blocking_failures:
-        rca_notes.append(
-            "- > [!CAUTION]\n"
-            "  > **Generator Hallucination Regression Detected:** Output claims violated context entailment $C \\models s_j$.\n"
-            "  > *Diagnosed Root Causes:* Inspect modifications in `src/agent/nodes.py` system prompts, loosened grounding rules, "
-            "or model temperature drift."
-        )
-    if "answer_relevancy" in blocking_failures:
-        rca_notes.append(
-            "- > [!NOTE]\n"
-            "  > **Semantic Relevancy Degradation Detected:** Generated answers drifted from the query intent.\n"
-            "  > *Diagnosed Root Causes:* Check query rewriting instructions or generation verbosity settings."
-        )
-
-    # Build Markdown Report
-    summary_banner = (
-        "> [!CAUTION]\n> **Sentinel-RAG Quality Gate BLOCKED:** Statistically significant semantic regressions were detected ($p < 0.05$ and $\\vert d \\vert \\ge 0.20$)."
-        if blocking_failures
-        else "> [!NOTE]\n> **Sentinel-RAG Quality Gate PASSED:** No statistically significant semantic degradation detected. All metrics satisfy statistical drift filters."
-    )
-
-    markdown_report = "\n".join([
-        "## 🛡️ Sentinel-RAG Tiered Quality Gate Report",
+    blocked = any(row["reasons"] for row in results)
+    status = "BLOCKED" if blocked else "PASSED"
+    lines = [
+        f"## Sentinel-RAG quality gate {status}",
         "",
-        summary_banner,
+        f"Compared {len(candidate)} case IDs with the reference in `data/baseline_metrics_main.json`.",
+        f"Baseline evaluator: {baseline[0].get('evaluator') or 'unspecified (the bundled reference uses synthetic scores)'}. "
+        f"Candidate evaluator: {candidate[0].get('evaluator') or 'unspecified'}.",
+        f"Drift requires a lower mean, Holm-adjusted one-sided Welch p < {cfg['statistical_gate']['alpha']} "
+        f"and Cohen's d ≥ {cfg['statistical_gate']['cohens_d_floor']}. A mean below its hard floor also blocks.",
         "",
-        r"| Metric | Main Baseline ($\mu$) | PR Candidate ($\mu$) | Delta ($\Delta$) | Welch $p$-val | Cohen's $d$ | Gate Status |",
-        "| :--- | :---: | :---: | :---: | :---: | :---: | :---: |",
-        *report_rows,
-        "",
-        "### 🔍 Diagnostic Root-Cause Analysis (RCA)",
-        *(rca_notes if rca_notes else ["- No regressions diagnosed across retriever or generator modules."]),
-        "",
-        "---",
-        "*Report automatically synthesized by Sentinel-RAG Ephemeral CI/CD Engine using Welch's t-test and Cohen's effect size floor.*",
-    ])
+        "| Metric | Reference | Candidate | Delta | Welch p | Holm p | Cohen's d | Floor | Decision |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---|",
+    ]
+    for row in results:
+        reasons = ["below reference" if reason == "drift" and not baseline[0].get("evaluator")
+                   else reason for reason in row["reasons"]]
+        outcome = ", ".join(reasons) or "pass"
+        lines.append(f"| {row['metric']} | {row['mean_base']:.3f} | {row['mean_pr']:.3f} | "
+                     f"{row['mean_pr'] - row['mean_base']:+.3f} | {row['p_value']:.4g} | "
+                     f"{row['adjusted_p']:.4g} | {row['cohens_d']:.2f} | {row['hard_floor']:.3f} | {outcome} |")
+    if any(np.isinf(row["cohens_d"]) for row in results):
+        lines.extend(["", "For different constant scores the gate uses the zero-variance limit of Welch p and Cohen's d."])
+    failed = {row["metric"] for row in results if row["reasons"]}
+    if failed.intersection({"contextual_precision", "contextual_recall"}):
+        lines.extend(["", "Inspect retrieved passages and their order for cases with lower retrieval scores."])
+    if failed.intersection({"faithfulness", "answer_relevancy"}):
+        lines.extend(["", "Compare candidate answers with the question and retrieved passages for cases with lower answer scores."])
 
     with open(REPORT_OUTPUT_PATH, "w", encoding="utf-8") as f:
-        f.write(markdown_report)
-    logger.info(f"Wrote PR gate report to {REPORT_OUTPUT_PATH}")
-
-    if blocking_failures:
-        logger.error(f"Merge blocked due to verified regressions in: {blocking_failures}")
-        sys.exit(1)
-    else:
-        logger.info("All quality gates passed successfully.")
-        sys.exit(0)
+        f.write("\n".join(lines) + "\n")
+    logger.info("Quality gate %s. Report written to %s", status, REPORT_OUTPUT_PATH)
+    sys.exit(int(blocked))
 
 
 if __name__ == "__main__":

@@ -1,32 +1,18 @@
-"""Fault-Injection Benchmark Suite for Sentinel-RAG.
-
-Validates the three core empirical proof scenarios required for portfolio and capstone defense:
-1. Fault Scenario #1 (Retriever Poisoning):
-   - Causes Contextual Precision & Recall collapse.
-   - Diagnosed accurately as: Retriever / Reranker Regression.
-2. Fault Scenario #2 (Generator Hallucination Injection):
-   - Context is preserved, but model hallucinates ungrounded claims.
-   - Diagnosed accurately as: Generator Hallucination Regression.
-3. Fault Scenario #3 (Benign Refactoring / Temperature Noise):
-   - Small +/- 0.015 score fluctuations.
-   - Passes cleanly through Welch's t-test (p >= 0.05, d < 0.20) without false positive CI friction.
-"""
+"""Exercise the production gate with three reproducible synthetic score distributions."""
 
 import json
 import logging
 import os
 import sys
 import numpy as np
-from scipy import stats
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-from scripts.gatekeeper import compute_cohens_d
+from scripts.gatekeeper import compare_scores, load_config
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger(__name__)
 
 BASELINE_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "baseline_metrics_main.json")
-METRICS = ["contextual_precision", "contextual_recall", "faithfulness", "answer_relevancy"]
 
 
 def load_baseline():
@@ -57,7 +43,7 @@ def run_fault_scenario_1_retriever_poisoning(baseline):
             "answer_relevancy": float(np.clip(row["answer_relevancy"] - np.random.uniform(0.05, 0.12), 0.5, 0.95)),
         })
 
-    analyze_scenario(baseline, pr_sim, expected_fail_metrics=["contextual_precision", "contextual_recall"])
+    analyze_scenario(baseline, pr_sim, expected_fail_metrics=["contextual_precision", "contextual_recall", "answer_relevancy"])
 
 
 def run_fault_scenario_2_hallucination_injection(baseline):
@@ -76,11 +62,11 @@ def run_fault_scenario_2_hallucination_injection(baseline):
             "id": row["id"],
             "category": row["category"],
             # Retrieval metrics unchanged
-            "contextual_precision": float(row["contextual_precision"] + np.random.normal(0, 0.01)),
-            "contextual_recall": float(row["contextual_recall"] + np.random.normal(0, 0.01)),
+            "contextual_precision": float(np.clip(row["contextual_precision"] + np.random.normal(0, 0.01), 0, 1)),
+            "contextual_recall": float(np.clip(row["contextual_recall"] + np.random.normal(0, 0.01), 0, 1)),
             # Severe collapse in Faithfulness due to ungrounded claims
             "faithfulness": float(np.clip(row["faithfulness"] - np.random.uniform(0.25, 0.45), 0.3, 0.65)),
-            "answer_relevancy": float(row["answer_relevancy"] + np.random.normal(0, 0.02)),
+            "answer_relevancy": float(np.clip(row["answer_relevancy"] + np.random.normal(0, 0.02), 0, 1)),
         })
 
     analyze_scenario(baseline, pr_sim, expected_fail_metrics=["faithfulness"])
@@ -112,54 +98,23 @@ def run_fault_scenario_3_benign_refactoring(baseline):
 
 
 def analyze_scenario(baseline, pr_data, expected_fail_metrics):
-    failed_metrics = []
-    logger.info(f"{'Metric':<25} | {'Base Mean':<9} | {'PR Mean':<9} | {'Delta':<7} | {'p-value':<9} | {'Cohen d':<7} | {'Outcome'}")
-    logger.info("-" * 88)
-
-    for metric in METRICS:
-        base_scores = np.array([float(r[metric]) for r in baseline], dtype=np.float64)
-        pr_scores = np.array([float(r[metric]) for r in pr_data], dtype=np.float64)
-
-        mean_base = float(np.mean(base_scores))
-        mean_pr = float(np.mean(pr_scores))
-        delta = mean_pr - mean_base
-
-        t_stat, p_val_two_sided = stats.ttest_ind(pr_scores, base_scores, equal_var=False)
-        p_val_degraded = (p_val_two_sided / 2.0) if t_stat < 0 else 1.0
-        cohens_d = compute_cohens_d(base_scores, pr_scores)
-
-        is_regressed = (mean_pr < mean_base and p_val_degraded < 0.05 and cohens_d >= 0.20) or (mean_pr < 0.72)
-        outcome = "FAIL (Blocked)" if is_regressed else "PASS (Clean)"
-
-        if is_regressed:
-            failed_metrics.append(metric)
-
-        logger.info(
-            f"{metric:<25} | {mean_base:<9.3f} | {mean_pr:<9.3f} | {delta:<+7.3f} | {p_val_degraded:<9.4f} | {cohens_d:<7.2f} | {outcome}"
-        )
-
-    logger.info("-" * 88)
-    if not failed_metrics:
-        logger.info("🎉 Quality Gate Verdict: ALL TESTS PASSED. Merges permitted.")
-    else:
-        logger.info(f"🚫 Quality Gate Verdict: HARD MERGE BLOCK. Regressions in {failed_metrics}")
-
-    # Verify matching expectations
-    for expected in expected_fail_metrics:
-        assert expected in failed_metrics, f"Expected {expected} to fail, but it passed!"
-
-    if not expected_fail_metrics:
-        assert len(failed_metrics) == 0, f"Expected 0 failures in benign PR, but got {failed_metrics}!"
-
-    logger.info("✅ Benchmark Assertions Verified: Gatekeeper behaved with 100% precision.\n")
+    results = compare_scores(baseline, pr_data, load_config())
+    for row in results:
+        logger.info("%s: candidate %.3f, Holm p %.4g, d %.2f, %s",
+                    row["metric"], row["mean_pr"], row["adjusted_p"], row["cohens_d"],
+                    ", ".join(row["reasons"]) or "pass")
+    failed_metrics = {row["metric"] for row in results if row["reasons"]}
+    if failed_metrics != set(expected_fail_metrics):
+        raise AssertionError(f"Expected {expected_fail_metrics}, got {sorted(failed_metrics)}")
 
 
 def main():
+    np.random.seed(42)
     baseline = load_baseline()
     run_fault_scenario_1_retriever_poisoning(baseline)
     run_fault_scenario_2_hallucination_injection(baseline)
     run_fault_scenario_3_benign_refactoring(baseline)
-    logger.info("🏆 ALL 3 FAULT-INJECTION BENCHMARK PROOFS COMPLETED SUCCESSFULLY.")
+    logger.info("All three simulated gate decisions matched expectations.")
 
 
 if __name__ == "__main__":

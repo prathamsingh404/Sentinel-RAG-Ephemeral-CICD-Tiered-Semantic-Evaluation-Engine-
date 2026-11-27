@@ -7,6 +7,7 @@ from langgraph.graph import StateGraph, END, START
 from src.agent.state import AgentState
 from src.agent.nodes import create_nodes, get_llm_client, BaseLLMClient
 from src.db.vector_store import get_retriever
+from src.config import load_rag_config
 
 logger = logging.getLogger(__name__)
 
@@ -25,8 +26,16 @@ def build_sentinel_rag_graph(retriever=None, llm_client: Optional[BaseLLMClient]
                                |              |           |
                                +-> retrieve   +---- [incomplete]
     """
+    settings = load_rag_config()["agent"]
+    max_rewrites = settings["max_rewrite_retries"]
+    generation_retries = settings["max_generation_retries"]
+    if any(type(n) is not int or n < 0 for n in (max_rewrites, generation_retries)):
+        raise ValueError("Agent retry budgets must be nonnegative integers")
+    max_generations = 1 + generation_retries
     active_retriever = retriever or get_retriever()
-    active_llm = llm_client or get_llm_client()
+    active_llm = llm_client or get_llm_client(
+        temperature=settings["generator_temperature"], max_tokens=settings["generator_max_tokens"]
+    )
 
     node_map = create_nodes(active_retriever, active_llm)
 
@@ -43,8 +52,7 @@ def build_sentinel_rag_graph(retriever=None, llm_client: Optional[BaseLLMClient]
     def route_after_retrieval(state: AgentState) -> Literal["generate", "rewrite_query"]:
         grade = state.get("retrieval_grade", "relevant")
         rewrites = state.get("rewrite_count", 0)
-        # Bounded loop: if relevant or reached max rewrite budget (2), proceed to generate
-        if grade == "relevant" or rewrites >= 2:
+        if grade == "relevant" or rewrites >= max_rewrites:
             return "generate"
         return "rewrite_query"
 
@@ -53,13 +61,12 @@ def build_sentinel_rag_graph(retriever=None, llm_client: Optional[BaseLLMClient]
         gens = state.get("generation_count", 0)
         rewrites = state.get("rewrite_count", 0)
 
-        # Bounded loop: if grounded or reached max generation budget (2), accept and terminate
-        if grade == "grounded" or gens >= 2:
+        if grade == "grounded" or gens >= max_generations:
             return "accept"
         if grade == "hallucinated":
             return "regenerate"
         # If incomplete and rewrites still available, search again
-        if rewrites < 2:
+        if rewrites < max_rewrites:
             return "rewrite_query"
         return "accept"
 
@@ -77,7 +84,14 @@ def build_sentinel_rag_graph(retriever=None, llm_client: Optional[BaseLLMClient]
     )
 
     # CRAG loop: re-query after rewriting
-    workflow.add_edge("rewrite_query", "retrieve")
+    def route_after_rewrite(state: AgentState) -> Literal["retrieve", "generate"]:
+        # A repeated rewrite would fetch the same context again.
+        previous_query = state["trace_metadata"]["active_query"]
+        if state["rewritten_question"] == previous_query:
+            return "generate"
+        return "retrieve"
+
+    workflow.add_conditional_edges("rewrite_query", route_after_rewrite)
 
     workflow.add_edge("generate", "critique")
 
@@ -92,8 +106,9 @@ def build_sentinel_rag_graph(retriever=None, llm_client: Optional[BaseLLMClient]
         },
     )
 
-    compiled_app = workflow.compile()
-    return compiled_app
+    # Initial retrieval/grade, three nodes per rewrite, two per generation, plus termination.
+    recursion_limit = 2 + 3 * max_rewrites + 2 * max_generations + 2
+    return workflow.compile().with_config(recursion_limit=recursion_limit)
 
 
 # Cached singleton instance for testing and FastAPI runner

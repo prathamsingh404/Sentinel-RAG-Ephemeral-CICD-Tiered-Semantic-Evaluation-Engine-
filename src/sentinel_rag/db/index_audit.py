@@ -12,10 +12,11 @@ from statistics import mean
 from time import perf_counter
 
 from .retriever import MODEL, REVISION, SentenceTransformerEmbedder, dense_search, snapshot, vector_literal
+from src.config import RESOURCE_ROOT
 
 ROOT = Path(__file__).resolve().parents[3]
-PROBES = ROOT / "tests/fixtures/cp1_index_queries.txt"
-OUTPUT = ROOT / "artifacts/checkpoint_1_index_audit.json"
+PROBES = RESOURCE_ROOT / "tests/fixtures/cp1_index_queries.txt"
+OUTPUT = Path("artifacts/checkpoint_1_index_audit.json")
 
 
 def read_queries(path=PROBES):

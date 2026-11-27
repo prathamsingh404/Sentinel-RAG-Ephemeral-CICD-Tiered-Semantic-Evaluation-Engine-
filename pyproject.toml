@@ -8,22 +8,30 @@ version = "0.1.0"
 description = "Ephemeral CI/CD & Tiered Semantic Evaluation Engine for Agentic RAG"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = [
-    "fastapi>=0.110.0",
-    "uvicorn>=0.28.0",
-    "pydantic>=2.6.0",
-    "pyyaml>=6.0.1",
-    "numpy>=1.26.0",
-    "scipy>=1.12.0",
-    "psycopg2-binary>=2.9.9",
-    "pgvector>=0.2.5",
-    "langgraph>=0.0.30",
-    "langchain-core>=0.1.30",
-    "sentence-transformers>=5.1.2,<6",
-    "pytest>=8.0.0",
-    "pytest-json-report==1.5.0",
-    "deepeval>=0.21.0"
+dynamic = ["dependencies"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools]
+packages = [
+    "src", "src.agent", "src.api", "src.db", "src.reranker",
+    "src.sentinel_rag", "src.sentinel_rag.db", "src.sentinel_rag.reranker",
+    "sentinel_rag", "sentinel_rag.db", "sentinel_rag.reranker",
+    "src.resources.config", "src.resources.data", "src.resources.tests.fixtures",
 ]
+
+[tool.setuptools.package-dir]
+sentinel_rag = "src/sentinel_rag"
+"src.resources.config" = "config"
+"src.resources.data" = "data"
+"src.resources.tests.fixtures" = "tests/fixtures"
+
+[tool.setuptools.package-data]
+"src.resources.config" = ["rag_config.yaml"]
+"src.resources.data" = ["seeded_chunks.json"]
+"src.resources.tests.fixtures" = ["cp1_index_queries.txt"]
+"*" = ["*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

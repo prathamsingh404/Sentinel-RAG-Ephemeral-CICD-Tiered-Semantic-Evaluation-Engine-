@@ -42,14 +42,14 @@ graph TB
 ```mermaid
 flowchart LR
     A[PR Push to main] --> B[Spin ephemeral pgvector in tmpfs]
-    B --> C[Seed 15 chunks from technical corpus]
+    B --> C[Seed versioned Markdown corpus]
     C --> D[Force SET enable_indexscan = off]
     D --> E[Run 100 Golden Cases via Pytest]
     E --> F[Evaluate RAG Triad]
     F --> G[Welch's t-test + Cohen's d Analyzer]
     G --> H{Regression?}
     H -- Yes --> I[Block Merge & Comment RCA]
-    H -- No --> J[Approve Merge]
+    H -- No --> J[Publish passing check]
 ```
 
 ---
@@ -61,5 +61,4 @@ flowchart LR
 | **Contextual Precision** | Retriever & Cross-Encoder | Top-$K$ ranking & relevant chunk density | $\ge 0.70$ |
 | **Contextual Recall** | Chunking & Embeddings | Ground-truth fact coverage in retrieved context | $\ge 0.70$ |
 | **Faithfulness** | Generator & Grounding | Entailment ratio of generated atomic claims | $\ge 0.75$ |
-| **Answer Relevancy** | Query Rewriting & Output | Semantic cosine alignment between query & answer | $\ge 0.75$ |
-
+| **Answer Relevancy** | Query Rewriting & Output | Query token coverage in local scoring | $\ge 0.75$ |

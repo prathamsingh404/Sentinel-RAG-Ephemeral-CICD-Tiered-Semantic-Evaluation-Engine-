@@ -5,14 +5,29 @@ Supports:
 2. Mathematical Deterministic Triad Evaluator (for zero-API-cost local CI runs and offline test verification)
 """
 
-import logging
-import math
 import os
 import re
-from typing import List, Dict, Any, Optional
+from typing import List, TypedDict
 import numpy as np
 
-logger = logging.getLogger(__name__)
+class CaseScores(TypedDict):
+    evaluator: str
+    contextual_precision: float
+    contextual_recall: float
+    faithfulness: float
+    answer_relevancy: float
+
+
+def is_refusal(text: str) -> bool:
+    return any(phrase in text.lower() for phrase in ("decline to generate", "no information available"))
+
+
+def assert_offline_refusal(case, actual_output):
+    if not os.getenv("OPENAI_API_KEY") or os.getenv("USE_MOCK_LLM", "").lower() in ("true", "1", "yes"):
+        from src.agent.nodes import MockRuleBasedLLMClient
+
+        refused = actual_output == MockRuleBasedLLMClient.refusal
+        assert refused == (case["category"] == "adversarial_refusal"), f"Unexpected refusal decision for {case['id']}"
 
 
 def compute_token_overlap(text1: str, text2: str) -> float:
@@ -25,14 +40,7 @@ def compute_token_overlap(text1: str, text2: str) -> float:
 
 
 class DeterministicTriadEvaluator:
-    """Computes exact mathematical formulations of the RAG Triad metrics locally.
-
-    Implements:
-    1. Contextual Precision (ranking-weighted recall)
-    2. Contextual Recall (coverage of ground truth facts)
-    3. Faithfulness (factual claim entailment ratio)
-    4. Answer Relevancy (semantic query alignment)
-    """
+    """Offline lexical proxies for ranking, coverage, grounding and relevance."""
 
     def compute_contextual_precision(self, expected_output: str, retrieved_chunks: List[str]) -> float:
         """Computes Contextual Precision:
@@ -47,6 +55,8 @@ class DeterministicTriadEvaluator:
         meaningful_exp = expected_tokens - stopwords
         if not meaningful_exp:
             meaningful_exp = expected_tokens
+        if not meaningful_exp:
+            return 0.0
 
         # Grade relevance r_k for each chunk
         relevance_flags = []
@@ -59,7 +69,7 @@ class DeterministicTriadEvaluator:
 
         total_relevant = sum(relevance_flags)
         if total_relevant == 0:
-            return 0.15 # Baseline floor when no relevant chunks retrieved
+            return 0.0
 
         precision_sum = 0.0
         running_rel = 0
@@ -77,11 +87,11 @@ class DeterministicTriadEvaluator:
             return 0.0
 
         # Extract atomic expected sentences
-        exp_sentences = [s.strip() for s in re.split(r"[.\n]", expected_output) if len(s.strip()) > 15]
+        exp_sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", expected_output) if re.search(r"\w", s)]
         if not exp_sentences:
-            return 1.0
+            return 0.0
 
-        context_text = " ".join(retrieved_chunks).lower()
+        context_tokens = set(re.findall(r"\w+", " ".join(retrieved_chunks).lower()))
         covered = 0
         for sent in exp_sentences:
             tokens = set(re.findall(r"\w+", sent.lower())) - {"the", "is", "and", "in", "of", "to", "a"}
@@ -89,7 +99,7 @@ class DeterministicTriadEvaluator:
                 covered += 1
                 continue
             # If at least 40% of tokens appear in context, sentence is recalled
-            found = sum(1 for t in tokens if t in context_text)
+            found = len(tokens & context_tokens)
             if (found / len(tokens)) >= 0.40:
                 covered += 1
 
@@ -100,22 +110,18 @@ class DeterministicTriadEvaluator:
         if not retrieved_chunks:
             return 0.0
 
-        # If model correctly refuses out-of-scope query, faithfulness is 100%
-        if "decline to generate" in actual_output.lower() or "no information available" in actual_output.lower():
-            return 1.0
-
-        output_sentences = [s.strip() for s in re.split(r"[.\n]", actual_output) if len(s.strip()) > 15]
+        output_sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", actual_output) if re.search(r"\w", s)]
         if not output_sentences:
-            return 1.0
+            return 0.0
 
-        context_text = " ".join(retrieved_chunks).lower()
+        context_tokens = set(re.findall(r"\w+", " ".join(retrieved_chunks).lower()))
         supported = 0
         for sent in output_sentences:
             tokens = set(re.findall(r"\w+", sent.lower())) - {"the", "is", "are", "and", "in", "of", "to", "a", "according", "technical", "architecture"}
             if not tokens:
                 supported += 1
                 continue
-            found = sum(1 for t in tokens if t in context_text)
+            found = len(tokens & context_tokens)
             ratio = found / len(tokens)
             if ratio >= 0.50:
                 supported += 1
@@ -127,16 +133,11 @@ class DeterministicTriadEvaluator:
         q_tokens = set(re.findall(r"\w+", input_query.lower())) - {"what", "how", "is", "the", "and", "in", "of", "to", "a", "why"}
         ans_tokens = set(re.findall(r"\w+", actual_output.lower()))
 
-        if "decline to generate" in actual_output.lower() or "no information available" in actual_output.lower():
-            return 0.90 # Appropriate refusal is highly relevant to adversarial prompts
-
         if not q_tokens:
-            return 0.85
+            return 0.0
 
         overlap = len(q_tokens.intersection(ans_tokens)) / len(q_tokens)
-        # Scaled into [0.5, 1.0]
-        relevancy = 0.50 + 0.50 * overlap
-        return float(np.clip(relevancy, 0.0, 1.0))
+        return overlap
 
 
 def evaluate_rag_case(
@@ -144,50 +145,53 @@ def evaluate_rag_case(
     actual_output: str,
     expected_output: str,
     retrieved_chunks: List[str],
-) -> Dict[str, float]:
+) -> CaseScores:
     """Unified evaluation function delegating to DeepEval (if API key present) or Deterministic Evaluator."""
     has_api = bool(os.getenv("OPENAI_API_KEY"))
     force_local = os.getenv("USE_LOCAL_EVALUATOR", "true").lower() in ("true", "1", "yes")
 
     if has_api and not force_local:
-        try:
-            from deepeval.test_case import LLMTestCase
-            from deepeval.metrics import (
-                ContextualPrecisionMetric,
-                ContextualRecallMetric,
-                FaithfulnessMetric,
-                AnswerRelevancyMetric,
-            )
+        from deepeval.test_case import LLMTestCase
+        from deepeval.metrics import (
+            ContextualPrecisionMetric,
+            ContextualRecallMetric,
+            FaithfulnessMetric,
+            AnswerRelevancyMetric,
+        )
 
-            test_case = LLMTestCase(
-                input=input_query,
-                actual_output=actual_output,
-                expected_output=expected_output,
-                retrieval_context=retrieved_chunks,
-            )
+        test_case = LLMTestCase(
+            input=input_query,
+            actual_output=actual_output,
+            expected_output=expected_output,
+            retrieval_context=retrieved_chunks,
+        )
 
-            cp = ContextualPrecisionMetric(model="gpt-4o-mini", include_reason=False)
-            cr = ContextualRecallMetric(model="gpt-4o-mini", include_reason=False)
-            faith = FaithfulnessMetric(model="gpt-4o-mini", include_reason=False)
-            ar = AnswerRelevancyMetric(model="gpt-4o-mini", include_reason=False)
+        cp = ContextualPrecisionMetric(model="gpt-4o-mini", include_reason=False)
+        cr = ContextualRecallMetric(model="gpt-4o-mini", include_reason=False)
+        faith = FaithfulnessMetric(model="gpt-4o-mini", include_reason=False)
+        ar = AnswerRelevancyMetric(model="gpt-4o-mini", include_reason=False)
 
-            for m in (cp, cr, faith, ar):
-                m.measure(test_case)
+        for m in (cp, cr, faith, ar):
+            m.measure(test_case)
+            if m.score is None or not 0 <= m.score <= 1:
+                raise ValueError(f"{type(m).__name__} returned an invalid score: {m.score!r}")
 
-            return {
-                "contextual_precision": float(cp.score),
-                "contextual_recall": float(cr.score),
-                "faithfulness": float(faith.score),
-                "answer_relevancy": float(ar.score),
-            }
-        except Exception as e:
-            logger.warning(f"DeepEval API run encountered error ({e}). Falling back to DeterministicTriadEvaluator.")
+        return {
+            "evaluator": "deepeval:gpt-4o-mini",
+            "contextual_precision": float(cp.score),
+            "contextual_recall": float(cr.score),
+            "faithfulness": float(faith.score),
+            "answer_relevancy": float(ar.score),
+        }
 
     evaluator = DeterministicTriadEvaluator()
+    expected_refusal = is_refusal(expected_output)
+    matching_refusal = expected_refusal and actual_output.strip().casefold() == expected_output.strip().casefold()
     return {
+        "evaluator": "deterministic:lexical-v2",
         "contextual_precision": evaluator.compute_contextual_precision(expected_output, retrieved_chunks),
         "contextual_recall": evaluator.compute_contextual_recall(expected_output, retrieved_chunks),
-        "faithfulness": evaluator.compute_faithfulness(actual_output, retrieved_chunks),
-        "answer_relevancy": evaluator.compute_answer_relevancy(input_query, actual_output),
+        "faithfulness": 1.0 if matching_refusal else evaluator.compute_faithfulness(actual_output, retrieved_chunks),
+        "answer_relevancy": 1.0 if matching_refusal else evaluator.compute_answer_relevancy(input_query, actual_output),
     }
 
